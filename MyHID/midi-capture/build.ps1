@@ -1,100 +1,43 @@
-[CmdletBinding()]
 param(
-    [string] $Configuration = 'Release',
-    [string] $Runtime = 'win-x64',
-    [string] $Output,
-    [switch] $FrameworkDependent,
-    [switch] $NoZip
+    [string]$Configuration = "Release"
 )
 
-$ErrorActionPreference = 'Stop'
+# Build the solution
+Write-Host "Building MIDI_Capture..." -ForegroundColor Green
 
-if (-not $Output) { $Output = Join-Path $PSScriptRoot 'out' }
-
-$project = Join-Path $PSScriptRoot 'Midi.Capture.csproj'
-if (-not (Test-Path $project)) {
-    throw "Project not found: $project"
-}
-
-# Find a dotnet that actually has an SDK. The runtime-only host is not enough.
-$dotnet = $null
-
-$command = Get-Command dotnet -ErrorAction SilentlyContinue
-if ($command) {
-    $sdks = & $command.Source --list-sdks 2>$null
-    if ($LASTEXITCODE -eq 0 -and $sdks) { $dotnet = $command.Source }
-}
-
-if (-not $dotnet) {
-    $local = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
-    if (Test-Path $local) {
-        $sdks = & $local --list-sdks 2>$null
-        if ($LASTEXITCODE -eq 0 -and $sdks) { $dotnet = $local }
-    }
-}
-
-if (-not $dotnet) {
-    throw "No .NET SDK found. Install one with:  winget install Microsoft.DotNet.SDK.8"
-}
-
-Write-Host "dotnet   : $dotnet"
-Write-Host "project  : $project"
-Write-Host "output   : $Output"
-Write-Host ""
-
-$arguments = @(
-    'publish', $project,
-    '--configuration', $Configuration,
-    '--runtime', $Runtime,
-    '--output', $Output,
-    '--nologo'
-)
-
-# Stamp the git commit into the banner, so a stale copy of the exe is obvious.
-$stamp = '0.1.0'
 try {
-    $sha = & git -C $PSScriptRoot rev-parse --short HEAD 2>$null
-    if ($LASTEXITCODE -eq 0 -and $sha) {
-        $dirty = & git -C $PSScriptRoot status --porcelain -- . 2>$null
-        if ($dirty) { $sha = "$sha-dirty" }
-        $stamp = "$stamp+$sha"
+    # Create output directory if it doesn't exist
+    $outputDir = "out"
+    if (!(Test-Path $outputDir)) {
+        New-Item -ItemType Directory -Path $outputDir
+        Write-Host "Created output directory: $outputDir" -ForegroundColor Yellow
     }
+
+    # Restore packages
+    Write-Host "Restoring NuGet packages..." -ForegroundColor Green
+    dotnet restore
+    
+    # Build the solution
+    Write-Host "Building solution..." -ForegroundColor Green
+    dotnet build -c $Configuration --no-restore
+    
+    # Publish the application
+    Write-Host "Publishing application..." -ForegroundColor Green
+    dotnet publish -c $Configuration -o $outputDir --no-build
+    
+    # Create ZIP file
+    $zipFileName = "MIDI_Capture.zip"
+    $zipPath = Join-Path $PSScriptRoot $zipFileName
+    
+    Write-Host "Creating ZIP archive: $zipFileName" -ForegroundColor Green
+    Compress-Archive -Path "$outputDir\*" -DestinationPath $zipPath -Force
+    
+    Write-Host "Build completed successfully!" -ForegroundColor Green
+    Write-Host "Output directory: $outputDir" -ForegroundColor Yellow
+    Write-Host "ZIP file: $zipPath" -ForegroundColor Yellow
+    
 } catch {
-    # No git, or not a repo. The plain version is still useful.
+    Write-Error "Build failed: $($_.Exception.Message)"
+    Write-Error "Stack trace: $($_.Exception.StackTrace)"
+    exit 1
 }
-$arguments += "-p:InformationalVersion=$stamp"
-
-if ($FrameworkDependent) {
-    $arguments += '--self-contained'
-    $arguments += 'false'
-    $arguments += '-p:PublishSingleFile=false'
-} else {
-    # Self-contained: the target machine needs no .NET runtime installed.
-    $arguments += '--self-contained'
-    $arguments += 'true'
-    $arguments += '-p:PublishSingleFile=false'
-}
-
-& $dotnet @arguments
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE"
-}
-
-$exe = Join-Path $Output 'midi-capture.exe'
-if (-not (Test-Path $exe)) {
-    throw "midi-capture.exe was not produced in $Output"
-}
-
-Write-Host ""
-Write-Host "built    : $exe ($((Get-Item $exe).Length) bytes)"
-
-if (-not $NoZip) {
-    $zip = Join-Path $PSScriptRoot 'midi-capture.zip'
-    if (Test-Path $zip) { Remove-Item $zip -Force }
-    Compress-Archive -Path (Join-Path $Output '*') -DestinationPath $zip -Force
-    Write-Host "packaged : $zip"
-}
-
-Write-Host ""
-Write-Host "Built. Copy the whole folder to the machine with the MIDI device:"
-Write-Host "  $Output"
