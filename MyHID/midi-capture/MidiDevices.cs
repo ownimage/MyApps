@@ -10,23 +10,11 @@ internal static class MidiDevices
 {
     public static IReadOnlyList<MidiDevice> Inputs()
     {
-        int count = MidiIn.NumberOfDevices;
-        var devices = new List<MidiDevice>(count);
+        var devices = new List<MidiDevice>(MidiIn.NumberOfDevices);
 
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < MidiIn.NumberOfDevices; i++)
         {
-            MidiInCapabilities caps;
-
-            try
-            {
-                caps = MidiIn.DeviceInfo(i);
-            }
-            catch (MmException)
-            {
-                // The device went away between the count and this query. Skipping it
-                // keeps a hot-plug from throwing out of the presence poll.
-                continue;
-            }
+            MidiInCapabilities caps = MidiIn.DeviceInfo(i);
 
             // ProductName is the driver's description; some drivers leave it empty.
             string name = string.IsNullOrWhiteSpace(caps.ProductName)
@@ -43,15 +31,6 @@ internal static class MidiDevices
         }
 
         return devices;
-    }
-
-    /// <summary>The input list as one line, for the diagnostic printed when a device is lost.</summary>
-    public static string Signature()
-    {
-        IReadOnlyList<MidiDevice> inputs = Inputs();
-        return inputs.Count == 0
-            ? "(none)"
-            : string.Join(", ", inputs.Select(device => $"[{device.Index}] {device.Name}"));
     }
 
     public static void PrintAll()
@@ -92,16 +71,6 @@ internal static class MidiDevices
             }
         }
     }
-
-    /// <summary>
-    /// First input whose product name matches exactly. Used to find the device again
-    /// after a reconnect, when winmm may have given it a different index.
-    /// </summary>
-    public static MidiDevice? Find(string name) =>
-        Inputs().FirstOrDefault(device =>
-            string.Equals(device.Name, name, StringComparison.OrdinalIgnoreCase));
-
-    public static bool IsPresent(string name) => Find(name) is not null;
 
     /// <summary>
     /// Turns --filter/--index into one input device, or explains why it cannot.

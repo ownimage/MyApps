@@ -1,285 +1,220 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Reflection;
+using System.Text;
+using NAudio;
 using NAudio.Midi;
 
-namespace MIDI_Capture
+namespace Midi.Capture;
+
+/// <summary>
+/// A bad command line. Printed as a plain message instead of a stack trace.
+/// </summary>
+internal sealed class OptionException : Exception
 {
-    class Program
+    public OptionException(string message) : base(message) { }
+}
+
+internal sealed class Options
+{
+    public string Mode { get; private set; } = "list";
+    public string? Filter { get; private set; }
+    public int? Index { get; private set; }
+    public bool Raw { get; private set; }
+
+    public static Options Parse(string[] args)
     {
-        static void Main(string[] args)
+        var options = new Options();
+
+        for (int i = 0; i < args.Length; i++)
         {
-            // Parse command line arguments
-            string filterDevice = null;
-            
-            for (int i = 0; i < args.Length; i++)
+            string arg = args[i];
+            switch (arg)
             {
-                if (args[i] == "--filter" && i + 1 < args.Length)
-                {
-                    filterDevice = args[i + 1];
-                    i++; // Skip next argument as it's consumed
-                }
-            }
+                case "--list": options.Mode = "list"; break;
+                case "--raw": options.Raw = true; break;
+                case "--simulate": options.Mode = "simulate"; break;
+                case "--version": options.Mode = "version"; break;
+                case "-h":
+                case "--help": options.Mode = "help"; break;
 
-            try
-            {
-                ListMidiDevices();
-
-                if (!string.IsNullOrEmpty(filterDevice))
-                {
-                    CaptureMidiEvents(filterDevice);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error: {ex.Message}");
-            }
-        }
-
-        static void ListMidiDevices()
-        {
-            Console.WriteLine("Available MIDI devices:");
-            Console.WriteLine("=======================");
-
-            // List MIDI input devices
-            int inputDeviceCount = MidiIn.NumberOfDevices;
-            if (inputDeviceCount == 0)
-            {
-                Console.WriteLine("No MIDI input devices found.");
-            }
-            else
-            {
-                for (int i = 0; i < inputDeviceCount; i++)
-                {
-                    var deviceInfo = MidiIn.DeviceInfo(i);
-                    Console.WriteLine($"Input Device {i}: {deviceInfo.Name}");
-                }
-            }
-
-            // List MIDI output devices
-            int outputDeviceCount = MidiOut.NumberOfDevices;
-            if (outputDeviceCount == 0)
-            {
-                Console.WriteLine("No MIDI output devices found.");
-            }
-            else
-            {
-                Console.WriteLine("\nOutput Devices:");
-                for (int i = 0; i < outputDeviceCount; i++)
-                {
-                    var deviceInfo = MidiOut.DeviceInfo(i);
-                    Console.WriteLine($"Output Device {i}: {deviceInfo.Name}");
-                }
-            }
-            
-            Console.WriteLine();
-        }
-
-        static void CaptureMidiEvents(string deviceName)
-        {
-            Console.WriteLine($"\nCapturing MIDI events from device: '{deviceName}'");
-            Console.WriteLine("Press Ctrl+C to stop...");
-
-            int deviceIndex = -1;
-            
-            // Find the matching input device
-            for (int i = 0; i < MidiIn.NumberOfDevices; i++)
-            {
-                var deviceInfo = MidiIn.DeviceInfo(i);
-                if (deviceInfo.Name.Contains(deviceName, StringComparison.OrdinalIgnoreCase))
-                {
-                    deviceIndex = i;
+                case "--filter":
+                    options.Filter = Value(args, ref i, arg);
+                    options.Mode = "capture";
                     break;
-                }
-            }
 
-            if (deviceIndex == -1)
-            {
-                Console.WriteLine($"Device '{deviceName}' not found.");
-                return;
-            }
-
-            using (var midiIn = new MidiIn(deviceIndex, OnMidiEventReceived))
-            {
-                midiIn.Start();
-                
-                // Keep the application running
-                try
-                {
-                    Console.CancelKeyPress += (sender, e) => 
-                    {
-                        midiIn.Stop();
-                        Console.WriteLine("\nStopped capturing MIDI events.");
-                    };
-                    
-                    // Wait until Ctrl+C is pressed
-                    System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error during capture: {ex.Message}");
-                }
-            }
-        }
-
-        static void OnMidiEventReceived(object sender, MidiInMessageEventArgs e)
-        {
-            var message = e.MidiEvent;
-            
-            string eventType = GetEventTypeString(message);
-            string noteName = "";
-            string velocity = "";
-            string data1 = "";
-            string data2 = "";
-
-            switch (message.Command)
-            {
-                case MidiCommand.NoteOff:
-                    noteName = NoteNumberToName(message.Data1);
-                    velocity = message.Data2.ToString();
-                    Console.WriteLine($"Note Off: {noteName} ({message.Data1}) Velocity: {velocity}");
+                case "--index":
+                    options.Index = ParseInt(Value(args, ref i, arg), arg);
+                    options.Mode = "capture";
                     break;
-                case MidiCommand.NoteOn:
-                    noteName = NoteNumberToName(message.Data1);
-                    velocity = message.Data2.ToString();
-                    if (message.Data2 == 0)
+
+                default:
+                    // Also accept --filter=value and --index=value.
+                    if (arg.StartsWith("--filter=", StringComparison.Ordinal))
                     {
-                        Console.WriteLine($"Note Off: {noteName} ({message.Data1}) Velocity: {velocity}");
+                        options.Filter = arg["--filter=".Length..];
+                        options.Mode = "capture";
+                    }
+                    else if (arg.StartsWith("--index=", StringComparison.Ordinal))
+                    {
+                        options.Index = ParseInt(arg["--index=".Length..], "--index");
+                        options.Mode = "capture";
                     }
                     else
                     {
-                        Console.WriteLine($"Note On: {noteName} ({message.Data1}) Velocity: {velocity}");
+                        throw new OptionException($"unknown argument '{arg}'");
                     }
                     break;
-                case MidiCommand.KeyAfterTouch:
-                    noteName = NoteNumberToName(message.Data1);
-                    velocity = message.Data2.ToString();
-                    Console.WriteLine($"Key After Touch: {noteName} ({message.Data1}) Value: {velocity}");
-                    break;
-                case MidiCommand.ControlChange:
-                    var controllerName = GetControllerName(message.Data1);
-                    data1 = message.Data1.ToString();
-                    data2 = message.Data2.ToString();
-                    Console.WriteLine($"Control Change: {controllerName} ({data1}) Value: {data2}");
-                    break;
-                case MidiCommand.ProgramChange:
-                    data1 = message.Data1.ToString();
-                    Console.WriteLine($"Program Change: Program {data1}");
-                    break;
-                case MidiCommand.ChannelAfterTouch:
-                    data1 = message.Data1.ToString();
-                    Console.WriteLine($"Channel After Touch: Value {data1}");
-                    break;
-                case MidiCommand.PitchBend:
-                    var bendValue = (message.Data2 << 7 | message.Data1) - 8192;
-                    Console.WriteLine($"Pitch Bend: Value {bendValue}");
-                    break;
+            }
+        }
+
+        if (options.Mode == "capture")
+        {
+            if (options.Filter is not null && options.Index is not null)
+            {
+                throw new OptionException("use either --filter or --index, not both");
+            }
+
+            if (string.IsNullOrWhiteSpace(options.Filter) && options.Index is null)
+            {
+                throw new OptionException("--filter needs a device name");
+            }
+        }
+
+        return options;
+    }
+
+    public static void PrintUsage()
+    {
+        Console.WriteLine(
+            """
+            midi-capture - list MIDI devices, or print the events one of them sends
+
+              midi-capture                      list every MIDI input and output device
+              midi-capture --filter <text>      capture the input whose name contains <text>
+              midi-capture --index <n>          capture input device n (the number from the list)
+              midi-capture --simulate           print a scripted burst, no device needed
+              midi-capture --version
+
+            options:
+              --raw         append the raw MIDI bytes to every event line
+              -h, --help    show this help
+
+            The name match ignores case. If several inputs match, an exact name wins;
+            otherwise the matches are listed so the filter can be narrowed (or use
+            --index). Press Ctrl+C to stop capturing.
+            """);
+    }
+
+    private static string Value(string[] args, ref int i, string arg)
+    {
+        if (i + 1 >= args.Length)
+        {
+            throw new OptionException($"{arg} needs a value");
+        }
+
+        return args[++i];
+    }
+
+    private static int ParseInt(string text, string arg)
+    {
+        if (!int.TryParse(text, out int value))
+        {
+            throw new OptionException($"{arg} needs a number, got '{text}'");
+        }
+
+        return value;
+    }
+}
+
+internal static class Program
+{
+    /// <summary>
+    /// Printed by --version and in the capture banner. build.ps1 appends the git
+    /// commit, so a stale binary on the test machine is obvious at a glance.
+    /// </summary>
+    internal static string BuildVersion =>
+        typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(Program).Assembly.GetName().Version?.ToString()
+        ?? "unknown";
+
+    private static int Main(string[] args)
+    {
+        try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+
+        Options options;
+        try
+        {
+            options = Options.Parse(args);
+        }
+        catch (OptionException ex)
+        {
+            Console.Error.WriteLine($"error: {ex.Message}");
+            Console.Error.WriteLine("run 'midi-capture --help' for the usage");
+            return 2;
+        }
+
+        try
+        {
+            switch (options.Mode)
+            {
+                case "help":
+                    Options.PrintUsage();
+                    return 0;
+                case "version":
+                    Console.WriteLine(BuildVersion);
+                    return 0;
+                case "list":
+                    MidiDevices.PrintAll();
+                    return 0;
+                case "simulate":
+                    return RunSimulated(options);
                 default:
-                    Console.WriteLine($"{eventType}: Data1={message.Data1}, Data2={message.Data2}");
-                    break;
+                    return RunCapture(options);
             }
         }
-
-        static string GetEventTypeString(MidiEvent message)
+        catch (OptionException ex)
         {
-            return message.Command switch
-            {
-                MidiCommand.NoteOff => "Note Off",
-                MidiCommand.NoteOn => "Note On",
-                MidiCommand.KeyAfterTouch => "Key After Touch",
-                MidiCommand.ControlChange => "Control Change",
-                MidiCommand.ProgramChange => "Program Change",
-                MidiCommand.ChannelAfterTouch => "Channel After Touch",
-                MidiCommand.PitchBend => "Pitch Bend",
-                _ => message.Command.ToString()
-            };
+            Console.Error.WriteLine($"error: {ex.Message}");
+            return 2;
         }
-
-        static string NoteNumberToName(int noteNumber)
+        catch (MmException ex)
         {
-            var notes = new[]
-            {
-                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-            };
-
-            int octave = (noteNumber / 12) - 1;
-            int noteIndex = noteNumber % 12;
-            
-            if (octave < 0)
-            {
-                return $"{notes[noteIndex]}{octave}";
-            }
-            
-            return $"{notes[noteIndex]}{octave}";
+            // The usual cause is another application holding the device open.
+            Console.Error.WriteLine($"error: {ex.Function} failed: {ex.Result}");
+            Console.Error.WriteLine("the device may be open in another application");
+            return 1;
         }
-
-        static string GetControllerName(int controllerNumber)
+        catch (Exception ex)
         {
-            return controllerNumber switch
-            {
-                0 => "Bank Select (MSB)",
-                1 => "Modulation Wheel (MSB)",
-                2 => "Breath Controller (MSB)",
-                4 => "Foot Pedal (MSB)",
-                5 => "Portamento Time (MSB)",
-                6 => "Data Entry (MSB)",
-                7 => "Volume (MSB)",
-                8 => "Balance (MSB)",
-                10 => "Pan Position (MSB)",
-                11 => "Expression (MSB)",
-                12 => "Effect Control 1 (MSB)",
-                13 => "Effect Control 2 (MSB)",
-                16 => "General Purpose Slider 1",
-                17 => "General Purpose Slider 2",
-                18 => "General Purpose Slider 3",
-                19 => "General Purpose Slider 4",
-                32 => "Bank Select (LSB)",
-                33 => "Modulation Wheel (LSB)",
-                34 => "Breath Controller (LSB)",
-                36 => "Foot Pedal (LSB)",
-                37 => "Portamento Time (LSB)",
-                38 => "Data Entry (LSB)",
-                39 => "Volume (LSB)",
-                40 => "Balance (LSB)",
-                42 => "Pan Position (LSB)",
-                43 => "Expression (LSB)",
-                44 => "Effect Control 1 (LSB)",
-                45 => "Effect Control 2 (LSB)",
-                64 => "Sustain Pedal",
-                65 => "Portamento",
-                66 => "Sostenuto",
-                67 => "Soft Pedal",
-                68 => "Legato Footswitch",
-                69 => "Hold 2",
-                70 => "Sound Controller 1",
-                71 => "Sound Controller 2", 
-                72 => "Sound Controller 3",
-                73 => "Sound Controller 4",
-                74 => "Sound Controller 5",
-                75 => "Sound Controller 6",
-                76 => "Sound Controller 7",
-                77 => "Sound Controller 8",
-                78 => "Sound Controller 9",
-                79 => "Sound Controller 10",
-                80 => "General Purpose Button 1",
-                81 => "General Purpose Button 2",
-                82 => "General Purpose Button 3",
-                83 => "General Purpose Button 4",
-                91 => "Effects 1",
-                92 => "Effects 2", 
-                93 => "Effects 3",
-                94 => "Effects 4",
-                95 => "Effects 5",
-                120 => "All Sound Off",
-                121 => "Reset All Controllers",
-                122 => "Local Control",
-                123 => "All Notes Off",
-                124 => "Omni Mode Off",
-                125 => "Omni Mode On",
-                126 => "Mono Mode On",
-                127 => "Poly Mode On",
-                _ => $"Controller {controllerNumber}"
-            };
+            Console.Error.WriteLine($"error: {ex.Message}");
+            return 1;
         }
+    }
+
+    private static int RunCapture(Options options)
+    {
+        MidiDevice device = MidiDevices.Resolve(options.Filter, options.Index);
+
+        Console.WriteLine("midi-capture");
+        Console.WriteLine($"  device : [{device.Index}] {device.Name}");
+        if (device.Manufacturer.Length > 0)
+        {
+            Console.WriteLine($"  maker  : {device.Manufacturer}");
+        }
+        Console.WriteLine($"  build  : {BuildVersion}");
+        Console.WriteLine();
+        Console.WriteLine("Press Ctrl+C to stop.");
+        Console.WriteLine();
+
+        return MidiMonitor.Run(device, options.Raw);
+    }
+
+    private static int RunSimulated(Options options)
+    {
+        Console.WriteLine("midi-capture");
+        Console.WriteLine("  device : (simulated)");
+        Console.WriteLine($"  build  : {BuildVersion}");
+        Console.WriteLine();
+
+        return MidiMonitor.RunSimulated(options.Raw);
     }
 }

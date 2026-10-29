@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using NAudio;
 using NAudio.Midi;
 
 namespace Midi.Capture;
@@ -7,39 +6,7 @@ namespace Midi.Capture;
 internal static class MidiMonitor
 {
     /// <summary>
-    /// How often to look for the device while capturing. winmm removes an unplugged
-    /// device from its list and gives no close notification through NAudio (its
-    /// callback explicitly ignores MIM_CLOSE), so the list is the only signal that
-    /// the handle has died.
-    /// </summary>
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
-
-    /// <summary>A single missed poll is not an unplug; require two in a row.</summary>
-    private const int AbsentPollsBeforeLost = 2;
-
-    /// <summary>
-    /// A session that ran this long was healthy, so the next reconnect starts from a
-    /// short wait again instead of the backoff.
-    /// </summary>
-    private static readonly TimeSpan StableSession = TimeSpan.FromSeconds(5);
-
-    /// <summary>
-    /// Reopening a wedged USB MIDI driver in a tight loop can keep it wedged, so the
-    /// wait before each reopen doubles (1, 2, 4, 5, 5 ... s).
-    /// </summary>
-    private static readonly TimeSpan MaxReconnectDelay = TimeSpan.FromSeconds(5);
-
-    private enum SessionEnd
-    {
-        Cancelled,
-        Lost,
-        CannotOpen,
-    }
-
-    /// <summary>
-    /// Opens the device and prints every message it sends until Ctrl+C. If the device
-    /// disappears (unplugged, powered off, driver restart) the session ends, the tool
-    /// waits for an input with the same name to be listed again and reopens it.
+    /// Opens the device and prints every message it sends until Ctrl+C.
     /// Returns 0 on a clean stop.
     /// </summary>
     public static int Run(MidiDevice device, bool showRaw)
@@ -58,71 +25,19 @@ internal static class MidiMonitor
 
         try
         {
-            // One clock across every session, so a gap in the timestamps shows the
-            // outage rather than restarting at zero.
+            // The constructor opens the device, so this is where "in use" shows up.
+            using var midiIn = new MidiIn(device.Index);
             var clock = Stopwatch.StartNew();
-            MidiDevice current = device;
-            bool firstAttempt = true;
-            bool openFailureReported = false;
-            TimeSpan reconnectDelay = PollInterval;
 
-            while (true)
-            {
-                TimeSpan sessionStart = clock.Elapsed;
-                SessionEnd end = RunSession(current, stop, clock, showRaw, out bool started, out MmException? failure);
+            midiIn.MessageReceived += (_, e) =>
+                WriteLine(Describe(e.MidiEvent, e.RawMessage, clock.Elapsed, showRaw));
 
-                if (started && !firstAttempt)
-                {
-                    Notice(clock, $"reconnected: [{current.Index}] {current.Name}");
-                }
+            midiIn.ErrorReceived += (_, e) =>
+                Console.Error.WriteLine($"  ! driver error 0x{e.RawMessage:X8}");
 
-                // A session that ran for a while was healthy; forget the backoff.
-                if (started && clock.Elapsed - sessionStart >= StableSession)
-                {
-                    reconnectDelay = PollInterval;
-                }
-
-                firstAttempt = false;
-                openFailureReported = openFailureReported && !started;
-
-                if (end == SessionEnd.Cancelled)
-                {
-                    break;
-                }
-
-                if (end == SessionEnd.Lost)
-                {
-                    Notice(clock, $"device lost: {current.Name}");
-
-                    // Says whether the device left the list or is still listed under
-                    // another name, which is the difference between "unplugged" and
-                    // "our lookup is wrong".
-                    Notice(clock, $"inputs now: {MidiDevices.Signature()}");
-                }
-                else if (!openFailureReported)
-                {
-                    // Once per outage: a device held open by another application must
-                    // not fill the log with a line every second.
-                    string reason = failure is null ? string.Empty : $" ({failure.Result})";
-                    string hint = failure?.Result == MmResult.AlreadyAllocated
-                        ? " - the port is still held, close the other MIDI application"
-                        : string.Empty;
-                    Notice(clock, $"cannot open [{current.Index}] {current.Name}{reason}{hint}");
-                    openFailureReported = true;
-                }
-
-                // Devices are renumbered when anything is plugged in or out, so the
-                // index from the old session is not reusable; find it by name.
-                MidiDevice? back = WaitForDevice(current.Name, stop, reconnectDelay);
-                if (back is null)
-                {
-                    break;
-                }
-
-                current = back;
-                reconnectDelay = TimeSpan.FromSeconds(
-                    Math.Min(reconnectDelay.TotalSeconds * 2, MaxReconnectDelay.TotalSeconds));
-            }
+            midiIn.Start();
+            stop.Wait();
+            midiIn.Stop();
         }
         finally
         {
@@ -133,106 +48,6 @@ internal static class MidiMonitor
         Console.WriteLine("Stopped.");
         return 0;
     }
-
-    /// <summary>
-    /// One open-device session. Returns when Ctrl+C is pressed, the device leaves the
-    /// device list, or the driver refuses to open it.
-    /// </summary>
-    private static SessionEnd RunSession(
-        MidiDevice device,
-        ManualResetEventSlim stop,
-        Stopwatch clock,
-        bool showRaw,
-        out bool started,
-        out MmException? failure)
-    {
-        started = false;
-        failure = null;
-        MidiIn? midiIn = null;
-
-        try
-        {
-            // The constructor opens the device, so this is where "in use" shows up.
-            midiIn = new MidiIn(device.Index);
-
-            midiIn.MessageReceived += (_, e) =>
-                WriteLine(Describe(e.MidiEvent, e.RawMessage, clock.Elapsed, showRaw));
-
-            midiIn.ErrorReceived += (_, e) =>
-                Console.Error.WriteLine($"  ! driver error 0x{e.RawMessage:X8}");
-
-            midiIn.Start();
-            started = true;
-
-            int missing = 0;
-            while (!stop.Wait(PollInterval))
-            {
-                missing = MidiDevices.IsPresent(device.Name) ? 0 : missing + 1;
-                if (missing >= AbsentPollsBeforeLost)
-                {
-                    return SessionEnd.Lost;
-                }
-            }
-
-            return SessionEnd.Cancelled;
-        }
-        catch (MmException ex)
-        {
-            failure = ex;
-            return started ? SessionEnd.Lost : SessionEnd.CannotOpen;
-        }
-        finally
-        {
-            // A handle that died with the device throws on stop/close; there is
-            // nothing left to clean up in that case. The result is reported rather
-            // than swallowed: AlreadyAllocated here means something else still holds
-            // the port.
-            try
-            {
-                midiIn?.Stop();
-            }
-            catch (MmException ex)
-            {
-                Console.Error.WriteLine($"  ! stop failed: {ex.Result}");
-            }
-
-            try
-            {
-                midiIn?.Dispose();
-            }
-            catch (MmException ex)
-            {
-                Console.Error.WriteLine($"  ! close failed: {ex.Result}");
-            }
-        }
-    }
-
-    /// <summary>
-    /// Waits for an input with this name to be listed again. The first wait uses the
-    /// reconnect delay (so a wedged driver is not hammered) and later polls are one
-    /// second apart.
-    /// </summary>
-    private static MidiDevice? WaitForDevice(string name, ManualResetEventSlim stop, TimeSpan firstDelay)
-    {
-        TimeSpan delay = firstDelay;
-
-        while (!stop.Wait(delay))
-        {
-            MidiDevice? found = MidiDevices.Find(name);
-            if (found is not null)
-            {
-                return found;
-            }
-
-            delay = PollInterval;
-        }
-
-        return null;
-    }
-
-    /// <summary>A lifecycle line, timestamped like the events so a gap is readable.</summary>
-    private static void Notice(Stopwatch clock, string message) =>
-        WriteLine($"{clock.Elapsed.TotalSeconds,8:F3}s  -- {message}");
 
     /// <summary>
     /// Prints a fixed burst covering every message shape, without opening a device.
@@ -310,7 +125,7 @@ internal static class MidiMonitor
             case ControlChangeEvent control:
                 name = "Control Change";
                 channel = control.Channel;
-                detail = $"CC {(int)control.Controller} = {control.ControllerValue}";
+                detail = $"{MidiNames.Controller((int)control.Controller)} value {control.ControllerValue}";
                 break;
 
             case PatchChangeEvent patch:
@@ -436,4 +251,74 @@ internal static class MidiNames
 
         return $"{value} ({(offset > 0 ? "+" : string.Empty)}{offset})";
     }
+
+    /// <summary>
+    /// Names the common controllers; everything else keeps its number so an unusual
+    /// knob still prints something usable.
+    /// </summary>
+    public static string Controller(int controller) => controller switch
+    {
+        0 => "Bank Select (CC0)",
+        1 => "Modulation (CC1)",
+        2 => "Breath (CC2)",
+        4 => "Foot Controller (CC4)",
+        5 => "Portamento Time (CC5)",
+        6 => "Data Entry (CC6)",
+        7 => "Volume (CC7)",
+        8 => "Balance (CC8)",
+        10 => "Pan (CC10)",
+        11 => "Expression (CC11)",
+        12 => "Effect Control 1 (CC12)",
+        13 => "Effect Control 2 (CC13)",
+        16 => "General Purpose 1 (CC16)",
+        17 => "General Purpose 2 (CC17)",
+        18 => "General Purpose 3 (CC18)",
+        19 => "General Purpose 4 (CC19)",
+        32 => "Bank Select LSB (CC32)",
+        33 => "Modulation LSB (CC33)",
+        38 => "Data Entry LSB (CC38)",
+        39 => "Volume LSB (CC39)",
+        42 => "Pan LSB (CC42)",
+        43 => "Expression LSB (CC43)",
+        64 => "Sustain Pedal (CC64)",
+        65 => "Portamento On/Off (CC65)",
+        66 => "Sostenuto (CC66)",
+        67 => "Soft Pedal (CC67)",
+        68 => "Legato Footswitch (CC68)",
+        69 => "Hold 2 (CC69)",
+        70 => "Sound Controller 1 (CC70)",
+        71 => "Sound Controller 2 (CC71)",
+        72 => "Sound Controller 3 (CC72)",
+        73 => "Sound Controller 4 (CC73)",
+        74 => "Sound Controller 5 (CC74)",
+        75 => "Sound Controller 6 (CC75)",
+        76 => "Sound Controller 7 (CC76)",
+        77 => "Sound Controller 8 (CC77)",
+        78 => "Sound Controller 9 (CC78)",
+        79 => "Sound Controller 10 (CC79)",
+        80 => "General Purpose Button 1 (CC80)",
+        81 => "General Purpose Button 2 (CC81)",
+        82 => "General Purpose Button 3 (CC82)",
+        83 => "General Purpose Button 4 (CC83)",
+        91 => "Reverb Send (CC91)",
+        92 => "Tremolo (CC92)",
+        93 => "Chorus Send (CC93)",
+        94 => "Detune (CC94)",
+        95 => "Phaser (CC95)",
+        96 => "Data Increment (CC96)",
+        97 => "Data Decrement (CC97)",
+        98 => "NRPN LSB (CC98)",
+        99 => "NRPN MSB (CC99)",
+        100 => "RPN LSB (CC100)",
+        101 => "RPN MSB (CC101)",
+        120 => "All Sound Off (CC120)",
+        121 => "Reset All Controllers (CC121)",
+        122 => "Local Control (CC122)",
+        123 => "All Notes Off (CC123)",
+        124 => "Omni Off (CC124)",
+        125 => "Omni On (CC125)",
+        126 => "Mono Mode (CC126)",
+        127 => "Poly Mode (CC127)",
+        _ => $"CC {controller}",
+    };
 }
