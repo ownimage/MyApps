@@ -12,7 +12,7 @@ var ENERGY_SERIES = {
 var SOLAR_MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function energyCalendarAxis(period, value) {
   if (period === 'day') {
-    var axis = solarDayAxis();
+    var axis = solarDayAxis('energy');
     axis.title.text = value.slice(8,10) + ' ' + SOLAR_MONTH_NAMES[Number(value.slice(5,7)) - 1] + ' ' + value.slice(0,4);
     return axis;
   }
@@ -42,10 +42,11 @@ function initEnergyTab() {
     '<div class="graph-checkboxes d-flex flex-wrap align-items-center gap-3">' +
     Object.keys(ENERGY_SERIES).map(function(key) {
       return '<smd-checkbox class="energy-series" value="'+key+'" checked>'+ENERGY_SERIES[key].label+'</smd-checkbox>';
-    }).join('') + '</div></div>' +
+    }).join('') + '</div></div>' + solarZoomControls('energy') +
     '<div class="graph-wrap bg-body border rounded p-3 position-relative">' +
     '<canvas id="energyChart" class="w-100" hidden></canvas>' +
     '<p id="energy-status" role="status" class="text-body fst-italic mb-0"></p></div>';
+  initSolarZoom('energy');
   var period = $id('energy-period');
   period.options = [{value:'day',label:'Day'},{value:'month',label:'Month'},{value:'year',label:'Year'}];
   period.value = 'day';
@@ -72,6 +73,7 @@ function energyStatus(text) {
 async function loadEnergyValues() {
   var request=++_energyRequest;
   var period=$id('energy-period').value;
+  $id('energy-zoom-controls').hidden = period !== 'day';
   var select=$id('energy-value');
   $id('energy-value-label').textContent={day:'Day:',month:'Month:',year:'Year:'}[period];
   select.disabled=true;select.options=[];select.value='';

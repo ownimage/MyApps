@@ -20,7 +20,7 @@
 
 ### Re-run last failures
 ```bash
-set "SCREENSHOT_THEME=superhero" && .\node_modules\.bin\playwright.cmd test --last-failed --retries=0
+.\CleanTestServerStart.cmd && set "EXTERNAL_SERVERS=1" && set "SCREENSHOT_THEME=superhero" && .\node_modules\.bin\playwright.cmd test --last-failed --retries=0 --workers=16
 ```
 npx playwright test -g "your test name" --repeat-each=10
 npx playwright test tests/pmd-regression.spec.js --repeat-each=100
