@@ -27,16 +27,62 @@ function solarTimeLabel(minutes) {
 }
 function solarDayGridColor(context) {
   var color = resolveSeriesColor('--bs-border-color');
-  return context.tick && context.tick.value % 60 !== 0
+  return context.tick && !context.tick.label
     ? Chart.helpers.color(color).alpha(0.35).rgbString() : color;
 }
-function solarDayAxis() {
+// Each chart owns its controls; zoom changes only the viewport, never the data.
+function solarZoomControls(prefix) {
+  return '<div id="'+prefix+'-zoom-controls" class="mb-3">' +
+    '<div class="d-flex flex-wrap align-items-center gap-3">' +
+    '<label class="form-label mb-0" for="'+prefix+'-zoom">Zoom:</label>' +
+    '<smd-select id="'+prefix+'-zoom" class="w-auto" onchange="updateSolarDayWindow(\''+prefix+'\')"></smd-select>' +
+    '<label class="form-label mb-0" for="'+prefix+'-start">Start time:</label>' +
+    '<input id="'+prefix+'-start" type="range" class="form-range w-auto flex-grow-1" min="0" max="0" step="5" value="0" disabled ' +
+    'aria-describedby="'+prefix+'-window" oninput="updateSolarDayWindow(\''+prefix+'\')">' +
+    '<output id="'+prefix+'-window" for="'+prefix+'-start '+prefix+'-zoom">00:00 - 24:00</output>' +
+    '</div></div>';
+}
+function initSolarZoom(prefix) {
+  var select = $id(prefix+'-zoom');
+  select.options = [24,12,6,3,1].map(function(hours) {
+    return {value:String(hours),label:hours===24 ? 'Full day' : hours+' hour'+(hours===1?'':'s')};
+  });
+  select.value = '24';
+}
+function solarDayWindow(prefix) {
+  var zoom = $id(prefix+'-zoom'), slider = $id(prefix+'-start');
+  var hours = zoom ? Number(zoom.value) : 24;
+  if ([24,12,6,3,1].indexOf(hours) === -1) hours = 24;
+  var duration = hours*60;
+  var start = Math.max(0, Math.min(1440-duration, slider ? Number(slider.value)||0 : 0));
+  return {start:start,end:start+duration,hours:hours};
+}
+function updateSolarDayWindow(prefix) {
+  var window = solarDayWindow(prefix), slider = $id(prefix+'-start');
+  slider.max = String(1440-window.hours*60);
+  slider.value = String(window.start);
+  slider.disabled = window.hours === 24;
+  slider.setAttribute('aria-valuetext',solarTimeLabel(window.start));
+  $id(prefix+'-window').textContent = solarTimeLabel(window.start)+' - '+solarTimeLabel(window.end);
+  var chart = prefix==='graph' ? _powerChart : _energyChart;
+  if (!chart || (prefix==='energy' && $id('energy-period').value!=='day')) return;
+  var axis = solarDayAxis(prefix);
+  chart.options.scales.x.min = axis.min;
+  chart.options.scales.x.max = axis.max;
+  chart.options.scales.x.ticks.stepSize = axis.ticks.stepSize;
+  chart.options.scales.x.ticks.callback = axis.ticks.callback;
+  chart.update('none');
+}
+function solarDayAxis(prefix) {
+  var window = solarDayWindow(prefix);
+  var tickStep = window.hours >= 12 ? 30 : window.hours >= 3 ? 15 : 5;
+  var labelStep = window.hours >= 12 ? 60 : window.hours >= 6 ? 30 : window.hours >= 3 ? 15 : 10;
   return {
-    type: 'linear', min: 0, max: 1440,
+    type: 'linear', min: window.start, max: window.end,
     ticks: {
-      stepSize: 30, autoSkip: false, maxRotation: 90,
+      stepSize: tickStep, autoSkip: false, maxRotation: 90,
       color: resolveSeriesColor('--bs-body-color'),
-      callback: function (value) { return value % 60 === 0 ? solarTimeLabel(value) : ''; }
+      callback: function (value) { return value === window.end || (value-window.start) % labelStep === 0 ? solarTimeLabel(value) : ''; }
     },
     grid: { color: solarDayGridColor },
     title: { display: true, text: 'Time', color: resolveSeriesColor('--bs-body-color') }
@@ -96,12 +142,13 @@ function renderGraphTab() {
         '<smd-checkbox class="graph-series" value="battery_level" checked onchange="if (!event.detail) loadGraphData()">Battery Level</smd-checkbox>' +
       '</div>' +
       '<smd-checkbox id="graph-points" onchange="if (!event.detail) loadGraphData()">Data Points</smd-checkbox>' +
-    '</div>' +
+    '</div>' + solarZoomControls('graph') +
     '<div class="graph-wrap bg-body border rounded p-3 position-relative">' +
       '<canvas id="powerChart" class="w-100"></canvas>' +
       '<p id="graph-empty" class="loading text-body fst-italic d-none mb-0">No power data available for this day.</p>' +
     '</div>';
 
+  initSolarZoom('graph');
   loadGraphDates();
 }
 
@@ -216,7 +263,7 @@ function renderGraph(seriesData, visible) {
       maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       scales: {
-        x: solarDayAxis(),
+        x: solarDayAxis('graph'),
         yPower: {
           type: "linear",
           position: "left",

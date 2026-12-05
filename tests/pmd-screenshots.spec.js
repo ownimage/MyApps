@@ -3,6 +3,34 @@ const { createScreenshotAllThemes, seedOneDriveSettings, stubOneDriveBrowser } =
 
 const sampleImagesData = require("../shared/sampleImages.json");
 
+test('Solar day zoom windows desktop and mobile',async({page})=>{
+  const {mockFlaskApi}=require('./solar-fixtures');
+  const {theme}=require('./solar-appearance-helpers');
+  const {pickOption}=require('./theme-controls');
+  await mockFlaskApi(page);
+  await page.goto('/SolarControlar/',{waitUntil:'domcontentloaded'});
+  await page.evaluate(()=>{Chart.defaults.animation=false;});
+  for(const mode of ['light','dark']) {
+    await theme(page,process.env.SCREENSHOT_THEME||'superhero',mode);
+    for(const [tab,prefix,key] of [['Power','graph','_powerChart'],['kWh','energy','_energyChart']]) {
+      await page.getByRole('tab',{name:tab,exact:true}).click();
+      await expect.poll(()=>page.evaluate(key=>!!window[key],key)).toBe(true);
+      await pickOption(page,'#'+prefix+'-zoom',tab==='Power'?'1':'6');
+      await page.locator('#'+prefix+'-start').evaluate(el=>{el.value='360';el.dispatchEvent(new Event('input',{bubbles:true}));});
+      await expect(page.locator('#'+prefix+'-window')).toHaveText(tab==='Power'?'06:00 - 07:00':'06:00 - 12:00');
+      for(const width of [1280,390]) {
+        await page.setViewportSize({width,height:900});
+        await expect.poll(()=>page.evaluate(key=>{
+          const c=window[key],r=c.canvas.getBoundingClientRect();
+          return Math.abs(c.width-r.width)<2 && c.scales.x.min===360;
+        },key)).toBe(true);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+        await page.screenshot({path:test.info().outputPath(`solar-zoom-${mode}-${prefix}-${width}.png`),fullPage:true});
+      }
+    }
+  }
+});
+
 const TEST_STREAMS = [
   {
     id: "stream_1",

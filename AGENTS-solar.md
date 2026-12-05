@@ -1,5 +1,11 @@
 # SolarControlar working guide
 
+## 2026-12-05 - Same-day graph zoom
+- graph-tab.js owns shared solarZoomControls/initSolarZoom/solarDayWindow/updateSolarDayWindow helpers. Power and kWh retain separate Full day/12/6/3/1-hour settings in their stable panel controls. Start sliders use five-minute wall-clock steps and clamp to 1440 minus the duration; zoom changes only Chart.js bounds, never requests or cumulative values. kWh hides these controls outside Day and restores its window on returning.
+- solarDayAxis(prefix) reads each chart's window and adapts tick density. Labels are relative to the window start (06:15 must still show labels); solarDayGridColor uses label presence for major/minor lines. Preserve this through theme refreshes and chart recreation.
+- tests/solar-day-zoom.spec.js covers rendered bounds/data, local-only updates, keyboard endpoints, clamping when widening, date/period/tab retention and mobile dragging. The pmd-screenshots Solar day zoom scene captures desktop/mobile in one theme and both modes.
+- Verification: 30 targeted Solar/input-guard checks and one Superhero screenshot scene passed without retries. Initial tests failed for missing controls; the first implementation exposed missing labels at non-hour starts. Sandbox Chromium cannot reach the fixture server: run browser AND buffered server together outside the sandbox. work/solar-zoom.config.cjs uses managed absolute server command on 8098/8099; set PLAYWRIGHT_BROWSERS_PATH=C:/Users/Keith/AppData/Local/ms-playwright. User will run the full repository suite.
+
 Consolidated from AGENTS.md and current source on 2026-11-11. Read AGENTS.md for repository-wide rules; newer dated guidance supersedes historical entries.
 
 ## Workflow
