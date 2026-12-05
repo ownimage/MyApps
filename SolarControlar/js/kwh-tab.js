@@ -3,8 +3,8 @@ var _energyInitialized = false;
 var _energyChart = null;
 var _energyRequest = 0;
 var ENERGY_SERIES = {
-  grid_import: {label: 'Grid Import', color: '--solar-series-grid'},
-  grid_export: {label: 'Grid Export', color: '--solar-series-battery'},
+  grid_import: {label: 'Import', color: '--solar-series-grid'},
+  grid_export: {label: 'Export', color: '--solar-series-battery'},
   ac_charge: {label: 'AC Charge', color: '--solar-series-battery-level'},
   solar: {label: 'Solar', color: '--solar-series-solar'},
   usage: {label: 'Home', color: '--solar-series-home'}
@@ -34,12 +34,14 @@ function initEnergyTab() {
   if (_energyInitialized) return;
   _energyInitialized = true;
   var container = $id('tab-kwh');
-  container.innerHTML = '<div class="graph-controls d-flex flex-wrap align-items-center gap-3 mb-3">' +
-    '<label class="form-label mb-0" for="energy-period">Period:</label>' +
-    '<smd-select id="energy-period" class="w-auto log-select" onchange="loadEnergyValues()"></smd-select>' +
-    '<label class="form-label mb-0" id="energy-value-label" for="energy-value">Day:</label>' +
-    '<smd-select id="energy-value" class="w-auto log-select" onchange="loadEnergyData()"></smd-select>' +
-    '<div class="graph-checkboxes d-flex flex-wrap align-items-center gap-3">' +
+  container.innerHTML = '<div id="energy-controls" class="solar-chart-controls">' +
+    '<div class="solar-chart-fields solar-chart-energy-fields">' +
+    '<label class="visually-hidden" for="energy-period">Period</label>' +
+    '<smd-select id="energy-period" onchange="loadEnergyValues()"></smd-select>' +
+    '<label class="visually-hidden" id="energy-value-label" for="energy-value">Day</label>' +
+    '<smd-select id="energy-value" onchange="loadEnergyData()"></smd-select>' +
+    solarZoomSelector('energy') + '</div>' +
+    '<div class="graph-checkboxes solar-chart-checkboxes">' +
     Object.keys(ENERGY_SERIES).map(function(key) {
       return '<smd-checkbox class="energy-series" value="'+key+'" checked>'+ENERGY_SERIES[key].label+'</smd-checkbox>';
     }).join('') + '</div></div>' + solarZoomControls('energy') +
@@ -73,6 +75,7 @@ function energyStatus(text) {
 async function loadEnergyValues() {
   var request=++_energyRequest;
   var period=$id('energy-period').value;
+  $id('energy-zoom').hidden = period !== 'day';
   $id('energy-zoom-controls').hidden = period !== 'day';
   var select=$id('energy-value');
   $id('energy-value-label').textContent={day:'Day:',month:'Month:',year:'Year:'}[period];

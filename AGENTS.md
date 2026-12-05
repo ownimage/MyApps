@@ -1,5 +1,7 @@
 VENDOR THEME CSS IS READ-ONLY (2026-11-15, explicit user instruction): Under no circumstances edit shared/css/themes/*/bootstrap.min.css. Do not rewrite these files with generators or post-processors either. Put fixes in shared/css/themes/light.css and dark.css where possible, with theme-specific exceptions in <theme>/<theme>.light.css or .dark.css. Preserve native desktop hover, keyboard focus and pressed styles.
 
+SHARED CHECKBOXES (2026-12-05): Use <smd-checkbox> for every app checkbox; never author native checkbox inputs outside shared/js/components/smd-checkbox.js. App-specific light-DOM styling must be scoped through smd-checkbox (for example .solar-chart-checkboxes smd-checkbox input), not a native checkbox type selector. tests/native-checkbox-guard.spec.js scans JS/HTML source lines, including CSS strings, for native checkbox type declarations. Run this guard whenever adding or changing checkbox markup/selectors; preserve the guard and shared component behavior.
+
 1: Ask questions if anything is not clear
 2: Ask questions if there are implementation options
 3: When running playwright use the command '.\node_modules\.bin\playwright.cmd' to make sure the correct version loads. 
@@ -2551,6 +2553,18 @@ Techniques / gotchas:
   above) and `tests/contrast.spec.js` "alert bars meet AA on every theme and mode".
 
 ## Session log
+
+### 2026-12-05 - Solar checkbox source guard
+- The full regression found a native-checkbox guard match in editor-styles.js's CSS string, even though all rendered Solar controls already used smd-checkbox. Scope the inner-input spacing rule through smd-checkbox instead of spelling a native checkbox type selector. Do not weaken the source guard or replace shared controls. Added the shared-checkbox rule near the top of this file.
+- Reproduced the exact guard failure before changing the selector. The unchanged guard, both 390x797/3x Solar layout checks and the existing Superhero light/dark desktop/mobile graph screenshot scene passed without retries (four checks). Existing screenshot assertions already cover checkbox rows and overflow, so no duplicate test was needed. Logs work/solar-checkbox-{red,green,screenshots}.log. Build bumped using npm run bump:build; user owns the full regression run.
+
+### 2026-12-05 - Solar graph zoom direction and hidden tabs
+- Corrected the graph view toggle: plus enters graph-only view, minus restores normal view. toggleSolarGraphControls(prefix) hides/restores mainTabs' direct .smd-tab-list and .smd-tab-line along with selectors/checkboxes. Keep the slider and restore button visible; do not hide the smd-tabs host because it also owns the active chart panel. Accessible button names are Zoom in graph / Zoom out graph.
+- Both 390x797/3x layout regressions first failed for the reversed icon and visible tab list, then passed. Three related day-window tests plus the Superhero light/dark desktop/mobile screenshot scene passed, retries=0 (six checks total); the phone graph-only image was visually reviewed. Tests assert restored tabs/underline, unchanged data and interactive slider, including the month-period toggle path. Logs work/solar-view-{red,green,related}.log; images work/solar-view-images. Build bumped through npm run bump:build. Full regression remains with the user.
+
+### 2026-12-05 - Solar compact graph controls and phone layout
+- Added per-chart round minus/plus shared buttons to hide/restore selectors and checkboxes while retaining graph, slider and window state. Moved date/period/zoom selectors into row one and checkboxes into row two; all field labels are visually hidden, with real select buttons named through aria-labelledby. Energy labels are Import/Export throughout the chart UI. See AGENTS-solar.md for helper/layout details.
+- New rendered regressions first reproduced separate field rows; initial compact CSS exposed Power checkbox overflow. The inner shared checkbox label/input must inherit host typography because shared styles assign their own size. All six Power toggles now fit a single row at 390x797/3x. All 31 affected graph/dashboard tests and Superhero light/dark desktop/mobile expanded/collapsed screenshots passed with retries=0; representative 3x captures visually checked. User will run full regression. Build bumped via npm run bump:build; no vendor CSS or operational server data changed.
 
 ### 2026-12-05 - Solar same-day graph zoom
 - Added separate Power/kWh Full day, 12/6/3/1-hour zoom selectors and five-minute start sliders. Bounds clamp at midnight; zoom updates loaded chart axes without refetching or rebasing kWh. kWh month/year hide the controls and retain the day window. See AGENTS-solar.md for helper names and behavior.

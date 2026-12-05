@@ -3,6 +3,8 @@ const { createScreenshotAllThemes, seedOneDriveSettings, stubOneDriveBrowser } =
 
 const sampleImagesData = require("../shared/sampleImages.json");
 
+test.describe('Solar graph views',()=>{
+test.use({deviceScaleFactor:3});
 test('Solar day zoom windows desktop and mobile',async({page})=>{
   const {mockFlaskApi}=require('./solar-fixtures');
   const {theme}=require('./solar-appearance-helpers');
@@ -19,16 +21,28 @@ test('Solar day zoom windows desktop and mobile',async({page})=>{
       await page.locator('#'+prefix+'-start').evaluate(el=>{el.value='360';el.dispatchEvent(new Event('input',{bubbles:true}));});
       await expect(page.locator('#'+prefix+'-window')).toHaveText(tab==='Power'?'06:00 - 07:00':'06:00 - 12:00');
       for(const width of [1280,390]) {
-        await page.setViewportSize({width,height:900});
+        await page.setViewportSize({width,height:width===390?797:900});
         await expect.poll(()=>page.evaluate(key=>{
           const c=window[key],r=c.canvas.getBoundingClientRect();
           return Math.abs(c.width-r.width)<2 && c.scales.x.min===360;
         },key)).toBe(true);
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         await page.screenshot({path:test.info().outputPath(`solar-zoom-${mode}-${prefix}-${width}.png`),fullPage:true});
+        const toggle=page.locator('#'+prefix+'-view-toggle button');
+        await toggle.click();
+        await expect(page.locator('#'+prefix+'-controls')).toBeHidden();
+        await expect(toggle).toHaveAccessibleName('Zoom out graph');
+        await expect(page.locator('#mainTabs > .smd-tab-list')).toBeHidden();
+        await expect(page.locator('#'+prefix+'-view-toggle')).toHaveAttribute('icon','fa-solid fa-minus');
+        await expect(page.locator('#'+prefix+'-start')).toBeVisible();
+        await page.screenshot({path:test.info().outputPath(`solar-zoom-${mode}-${prefix}-${width}-collapsed.png`),fullPage:true});
+        await toggle.click();
+        await expect(page.locator('#mainTabs > .smd-tab-list')).toBeVisible();
+        await expect(page.locator('#'+prefix+'-view-toggle')).toHaveAttribute('icon','fa-solid fa-plus');
       }
     }
   }
+});
 });
 
 const TEST_STREAMS = [

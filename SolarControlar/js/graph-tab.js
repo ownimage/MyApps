@@ -31,16 +31,32 @@ function solarDayGridColor(context) {
     ? Chart.helpers.color(color).alpha(0.35).rgbString() : color;
 }
 // Each chart owns its controls; zoom changes only the viewport, never the data.
+function solarZoomSelector(prefix) {
+  return '<label class="visually-hidden" for="'+prefix+'-zoom">Zoom</label>' +
+    '<smd-select id="'+prefix+'-zoom" onchange="updateSolarDayWindow(\''+prefix+'\')"></smd-select>';
+}
 function solarZoomControls(prefix) {
-  return '<div id="'+prefix+'-zoom-controls" class="mb-3">' +
-    '<div class="d-flex flex-wrap align-items-center gap-3">' +
-    '<label class="form-label mb-0" for="'+prefix+'-zoom">Zoom:</label>' +
-    '<smd-select id="'+prefix+'-zoom" class="w-auto" onchange="updateSolarDayWindow(\''+prefix+'\')"></smd-select>' +
-    '<label class="form-label mb-0" for="'+prefix+'-start">Start time:</label>' +
-    '<input id="'+prefix+'-start" type="range" class="form-range w-auto flex-grow-1" min="0" max="0" step="5" value="0" disabled ' +
+  return '<div class="solar-chart-slider-row">' +
+    '<div id="'+prefix+'-zoom-controls" class="solar-chart-slider">' +
+    '<label class="visually-hidden" for="'+prefix+'-start">Start time</label>' +
+    '<input id="'+prefix+'-start" type="range" class="form-range" min="0" max="0" step="5" value="0" disabled ' +
     'aria-describedby="'+prefix+'-window" oninput="updateSolarDayWindow(\''+prefix+'\')">' +
     '<output id="'+prefix+'-window" for="'+prefix+'-start '+prefix+'-zoom">00:00 - 24:00</output>' +
-    '</div></div>';
+    '</div>' +
+    '<smd-button id="'+prefix+'-view-toggle" class="solar-chart-toggle" variant="secondary" size="small" ' +
+    'icon="fa-solid fa-plus" aria-label="Zoom in graph" aria-pressed="false" ' +
+    'onclick="toggleSolarGraphControls(\''+prefix+'\')"></smd-button></div>';
+}
+function toggleSolarGraphControls(prefix) {
+  var controls = $id(prefix+'-controls');
+  controls.hidden = !controls.hidden;
+  var button = $id(prefix+'-view-toggle');
+  button.setAttribute('icon', controls.hidden ? 'fa-solid fa-minus' : 'fa-solid fa-plus');
+  button.setAttribute('aria-label', controls.hidden ? 'Zoom out graph' : 'Zoom in graph');
+  button.setAttribute('aria-pressed', String(controls.hidden));
+  $id('mainTabs').querySelectorAll(':scope > .smd-tab-list, :scope > .smd-tab-line').forEach(function(element) {
+    element.hidden = controls.hidden;
+  });
 }
 function initSolarZoom(prefix) {
   var select = $id(prefix+'-zoom');
@@ -48,6 +64,15 @@ function initSolarZoom(prefix) {
     return {value:String(hours),label:hours===24 ? 'Full day' : hours+' hour'+(hours===1?'':'s')};
   });
   select.value = '24';
+  // Custom select hosts are not labelable native elements. Name the actual
+  // button with both its hidden field label and its current selected value.
+  $id(prefix+'-controls').querySelectorAll('smd-select').forEach(function(field) {
+    var label = document.querySelector('label[for="'+field.id+'"]');
+    var value = field.querySelector('.smd-select-label');
+    label.id = field.id+'-label';
+    value.id = field.id+'-selected';
+    field.querySelector('button').setAttribute('aria-labelledby',label.id+' '+value.id);
+  });
 }
 function solarDayWindow(prefix) {
   var zoom = $id(prefix+'-zoom'), slider = $id(prefix+'-start');
@@ -129,20 +154,20 @@ function renderGraphTab() {
   if (!container) return;
 
   container.innerHTML =
-    '<div class="graph-controls d-flex flex-wrap align-items-center gap-3 mb-3">' +
-      '<label class="form-label mb-0" for="graph-date">Day:</label>' +
-      '<smd-select id="graph-date" class="w-auto log-select" onchange="loadGraphData()">' +
+    '<div id="graph-controls" class="solar-chart-controls">' +
+      '<div class="solar-chart-fields">' +
+      '<label class="visually-hidden" for="graph-date">Day</label>' +
+      '<smd-select id="graph-date" onchange="loadGraphData()">' +
         '<option value="">Select a day</option>' +
-      '</smd-select>' +
-      '<div class="graph-checkboxes d-flex flex-wrap align-items-center gap-3">' +
+      '</smd-select>' + solarZoomSelector('graph') + '</div>' +
+      '<div class="graph-checkboxes solar-chart-checkboxes">' +
         '<smd-checkbox class="graph-series" value="solar" checked onchange="if (!event.detail) loadGraphData()">Solar</smd-checkbox>' +
         '<smd-checkbox class="graph-series" value="grid" checked onchange="if (!event.detail) loadGraphData()">Grid</smd-checkbox>' +
         '<smd-checkbox class="graph-series" value="home" checked onchange="if (!event.detail) loadGraphData()">Home</smd-checkbox>' +
         '<smd-checkbox class="graph-series" value="battery" checked onchange="if (!event.detail) loadGraphData()">Battery</smd-checkbox>' +
         '<smd-checkbox class="graph-series" value="battery_level" checked onchange="if (!event.detail) loadGraphData()">Battery Level</smd-checkbox>' +
-      '</div>' +
       '<smd-checkbox id="graph-points" onchange="if (!event.detail) loadGraphData()">Data Points</smd-checkbox>' +
-    '</div>' + solarZoomControls('graph') +
+    '</div></div>' + solarZoomControls('graph') +
     '<div class="graph-wrap bg-body border rounded p-3 position-relative">' +
       '<canvas id="powerChart" class="w-100"></canvas>' +
       '<p id="graph-empty" class="loading text-body fst-italic d-none mb-0">No power data available for this day.</p>' +
