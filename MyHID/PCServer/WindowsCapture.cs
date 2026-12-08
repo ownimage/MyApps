@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using Microsoft.Win32;
 
 namespace MyHid.PCServer;
 
 internal enum MouseMode { Off, Monitor, Gated, Mirror }
+internal sealed record RawMouseDevice(string Path, string Name);
 
 internal sealed class WindowsCapture : IDisposable
 {
@@ -12,7 +14,7 @@ internal sealed class WindowsCapture : IDisposable
     private readonly Action<InputFrame> _publish;
     private readonly HookProc _hookProc;
     private nint _hook;
-    private readonly Dictionary<nint, string> _devices = new();
+    private readonly Dictionary<nint, RawMouseDevice> _devices = new();
     private bool _rotate, _translate;
     private int _hookHeld, _swallowed;
     private MouseMode _mode;
@@ -20,6 +22,8 @@ internal sealed class WindowsCapture : IDisposable
     public int TranslateButton { get; private set; } = 5;
     public bool PassButtons { get; private set; }
     public string Filter { get; private set; } = "";
+    private bool _exactFilter;
+    public MouseProbe Probe { get; } = new();
     public string LastDevice { get; private set; } = "";
     public long Reports { get; private set; }
     public string LastReport { get; private set; } = "";
@@ -36,23 +40,76 @@ internal sealed class WindowsCapture : IDisposable
         window.AddHook(WindowMessage);
     }
 
-    public void Configure(MouseMode mode, int rotate, int translate, bool passButtons, string filter)
+    public void Configure(MouseMode mode, int rotate, int translate, bool passButtons, string filter, bool exact = false)
     {
-        if (mode == MouseMode.Gated && filter.Length != 0)
-            throw new ArgumentException("Clear the device filter for Gated mode. Windows hooks gate all mice.");
-        if (mode == MouseMode.Gated && _hook == 0)
+        // The low-level hook cannot identify the originating mouse. Only suppress
+        // normal Windows events when no device filter is active.
+        bool blockWindowsMouse = mode == MouseMode.Gated && filter.Length == 0;
+        if (blockWindowsMouse && _hook == 0)
         {
             _hook = SetWindowsHookEx(14, _hookProc, GetModuleHandle(null), 0);
             if (_hook == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        if (mode != MouseMode.Gated && _hook != 0)
+        if (!blockWindowsMouse && _hook != 0)
         {
             UnhookWindowsHookEx(_hook);
             _hook = 0;
         }
         _mode = mode;
+        _exactFilter = exact;
         (RotateButton, TranslateButton, PassButtons, Filter) = (rotate, translate, passButtons, filter);
+        Probe.Cancel();
         Reset();
+    }
+
+    public IReadOnlyList<RawMouseDevice> Devices()
+    {
+        uint count = 0;
+        uint size = (uint)Marshal.SizeOf<RawDeviceEntry>();
+        if (GetRawInputDeviceList(null, ref count, size) == uint.MaxValue || count == 0) return [];
+        // A plug/unplug can change the size between the two calls. The next
+        // device refresh can retry without replacing the current selection.
+        var entries = new RawDeviceEntry[count];
+        uint read = GetRawInputDeviceList(entries, ref count, size);
+        if (read == uint.MaxValue) return _devices.Values.ToArray();
+        return entries.Take((int)read).Where(entry => entry.Type == 0)
+            .Select(entry => Device(entry.Handle)).Where(device => device.Path.Length > 0)
+            .DistinctBy(device => device.Path, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(device => device.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(device => device.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private RawMouseDevice Device(nint handle)
+    {
+        if (_devices.TryGetValue(handle, out var device)) return device;
+        uint chars = 0;
+        GetRawInputDeviceInfo(handle, 0x20000007, null, ref chars);
+        if (chars == 0) return new("", "Unknown mouse");
+        var buffer = new System.Text.StringBuilder((int)chars);
+        if (GetRawInputDeviceInfo(handle, 0x20000007, buffer, ref chars) == uint.MaxValue)
+            return new("", "Unknown mouse");
+        string path = buffer.ToString();
+        return _devices[handle] = new(path, DeviceName(path));
+    }
+
+    private static string DeviceName(string path)
+    {
+        string[] parts = path.Split('#');
+        if (parts.Length < 4 || parts[0].Length < 5) return path;
+        string instance = string.Join("\\", parts[0][4..], parts[1], parts[2]);
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + instance);
+            string? name = key?.GetValue("FriendlyName") as string ?? key?.GetValue("DeviceDesc") as string;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                if (!name.StartsWith('@')) return name;
+                int separator = name.IndexOf(';');
+                if (separator >= 0 && separator + 1 < name.Length) return name[(separator + 1)..];
+            }
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
+        return parts[1];
     }
 
     private int Gate => _rotate ? 1 : _translate ? 2 : 0;
@@ -129,23 +186,17 @@ internal sealed class WindowsCapture : IDisposable
             _devices.Remove(lParam);
             if (wParam == 2) Reset();
         }
-        if (message != 0xFF || _mode == MouseMode.Off) return 0;
+        if (message != 0xFF || (_mode == MouseMode.Off && !Probe.Active)) return 0;
         var size = (uint)Marshal.SizeOf<RawMouseInput>();
         if (GetRawInputData(lParam, 0x10000003, out var raw, ref size, (uint)Marshal.SizeOf<RawHeader>()) != size ||
             raw.Header.Type != 0 || raw.Header.Device == 0) return 0;
-        if (!_devices.TryGetValue(raw.Header.Device, out var name))
-        {
-            uint chars = 0;
-            GetRawInputDeviceInfo(raw.Header.Device, 0x20000007, null, ref chars);
-            var buffer = new System.Text.StringBuilder((int)Math.Max(chars, 1));
-            GetRawInputDeviceInfo(raw.Header.Device, 0x20000007, buffer, ref chars);
-            _devices[raw.Header.Device] = name = buffer.ToString();
-        }
-        if (!name.Contains(Filter, StringComparison.OrdinalIgnoreCase)) return 0;
-        LastDevice = name;
-        Reports++;
+        var device = Device(raw.Header.Device);
         int x = (raw.Flags & 1) == 0 ? raw.X : 0;
         int y = (raw.Flags & 1) == 0 ? raw.Y : 0;
+        if (Probe.Active) Probe.Observe(device.Path, x, y, raw.Buttons, Environment.TickCount64);
+        if (_mode == MouseMode.Off || !MouseProbe.MatchesDevice(device.Path, Filter, _exactFilter)) return 0;
+        LastDevice = device.Path;
+        Reports++;
         int wheel = (raw.Buttons & 0x400) != 0 ? raw.ButtonData : 0;
         int horizontal = (raw.Buttons & 0x800) != 0 ? raw.ButtonData : 0;
         if (_mode == MouseMode.Monitor)
@@ -184,6 +235,8 @@ internal sealed class WindowsCapture : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct RawDevice { public ushort Page, Usage; public uint Flags; public nint Window; }
     [StructLayout(LayoutKind.Sequential)]
+    private struct RawDeviceEntry { public nint Handle; public uint Type; }
+    [StructLayout(LayoutKind.Sequential)]
     private struct RawHeader { public uint Type, Size; public nint Device, Param; }
     [StructLayout(LayoutKind.Sequential)]
     private struct RawMouseInput
@@ -197,6 +250,7 @@ internal sealed class WindowsCapture : IDisposable
     }
     private delegate nint HookProc(int code, nint message, nint data);
     [DllImport("user32", SetLastError = true)] private static extern bool RegisterRawInputDevices(ref RawDevice item, uint count, uint size);
+    [DllImport("user32")] private static extern uint GetRawInputDeviceList([Out] RawDeviceEntry[]? entries, ref uint count, uint size);
     [DllImport("user32")] private static extern uint GetRawInputData(nint input, uint command, out RawMouseInput data, ref uint size, uint header);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint GetRawInputDeviceInfo(nint handle, uint command, System.Text.StringBuilder? data, ref uint size);
     [DllImport("user32", SetLastError = true)] private static extern nint SetWindowsHookEx(int id, HookProc callback, nint instance, uint thread);
