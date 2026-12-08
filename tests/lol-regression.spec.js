@@ -242,7 +242,7 @@ test.describe("ListOfLists - Regression", () => {
       await expect(page.locator("#listItemsList .item-desc-input").first()).toHaveAttribute("readonly", "");
       // The done checkbox and the note button stay live so lists can be ticked.
       await expect(page.locator("#listItemsList .item-done-cb").first()).toBeEnabled();
-      await expect(page.locator("#listItemsList .item-note-btn").first()).toBeEnabled();
+      await expect(page.locator("#listItemsList .item-note-btn > button").first()).toBeEnabled();
       // The full editor's controls are not rendered at all.
       await expect(page.locator("#listTitleInput")).toHaveCount(0);
       await expect(page.locator("#listCategoryDropdown")).toHaveCount(0);
@@ -471,7 +471,7 @@ test.describe("ListOfLists - Regression", () => {
       await expect(noteRow).toBeVisible();
       // An existing note opens by itself and paints the button as outlined.
       await expect(page.locator("#listItemsList #itemNoteRow1")).toBeVisible();
-      await expect(page.locator("#listItemsList .item-row").nth(1).locator(".item-note-btn"))
+      await expect(page.locator("#listItemsList .item-row").nth(1).locator(".item-note-btn > button"))
         .toHaveClass(/btn-outline-info/);
       await noteRow.locator("textarea").fill("A new note");
       await page.locator("#listEditOkBtn").click();

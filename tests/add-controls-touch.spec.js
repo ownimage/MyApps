@@ -6,7 +6,7 @@ const path = require('path');
 const themes = fs.readdirSync(path.join(__dirname,'../shared/css/themes'),{withFileTypes:true})
   .filter(entry => entry.isDirectory()).map(entry => entry.name);
 const controls = {
-  list:{app:'ListOfLists',bottom:'#listAddItemBottomBtn',top:'#listAddItemBtn',input:'input.item-desc-input'},
+  list:{app:'ListOfLists',bottom:'#listAddItemBottomBtn > button',top:'#listAddItemBtn > button',input:'input.item-desc-input'},
   task:{app:'PlanMyDay',bottom:'#jobAddTaskBottomBtn',top:'#jobAddTaskBtn',input:'input.task-desc-input'}
 };
 test.beforeEach(async({page}) => {

@@ -2,6 +2,89 @@ const {test, expect} = require('./functional-test');
 
 const {openSections} = require('./lol-sections-helpers');
 
+test('row action buttons are equal squares two pixels shorter than the description field', async ({page}) => {
+  await openSections(page);
+  const {applyThemeAndWait} = require('./theme-controls');
+  for (const [theme,mode,font] of [['superhero','light','normal'],['brite','dark','xlarge']]) {
+    await applyThemeAndWait(page,theme,mode);
+    await page.evaluate(font => changeFontSize(font),font);
+    await expect.poll(() => page.evaluate(() => {
+      const field = document.querySelector('.item-desc-input').getBoundingClientRect();
+      const buttons = Array.from(document.querySelectorAll('.section-toggle > button,.item-note-btn > button,.item-delete > button,.section-delete > button'));
+      return Math.max(...buttons.flatMap(button => {
+        const r = button.getBoundingClientRect();
+        return [Math.abs(r.width-r.height),Math.abs(r.height-(field.height-2))];
+      }));
+    })).toBeLessThan(.2);
+  }
+});
+
+test('note and delete row actions use shared buttons with working note state', async ({page}) => {
+  await openSections(page);
+  await expect(page.locator('smd-button.item-note-btn > button')).toHaveCount(4);
+  await expect(page.locator('smd-button.item-delete > button')).toHaveCount(4);
+  await expect(page.locator('smd-button.section-delete > button')).toHaveCount(2);
+  await expect(page.locator('.item-note-btn > button > i.fa-solid.fa-pencil')).toHaveCount(4);
+  await expect(page.locator('.item-delete > button > i.fa-solid.fa-trash-can, .section-delete > button > i.fa-solid.fa-trash-can')).toHaveCount(6);
+  await expect(page.locator('#listItemsList smd-button svg')).toHaveCount(0);
+  const note = page.locator('.item-note-btn > button').first();
+  await expect(note).toHaveClass(/btn-outline-info/);
+  await page.locator('#itemNoteRow0 textarea').fill('');
+  await expect(note).toHaveClass(/\bbtn-info\b/);
+  await note.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#itemNoteRow0')).toBeHidden();
+  await expect(page.locator('#listItemsList button button')).toHaveCount(0);
+});
+
+test('add controls use shared buttons and survive refresh and keyboard activation', async ({page}) => {
+  await openSections(page);
+  const ids = ['listAddItemBtn','listAddItemBottomBtn','listAddSectionBtn','listAddSectionBottomBtn'];
+  for (const id of ids) {
+    await expect(page.locator('smd-button#'+id+' > button')).toHaveCount(1);
+  }
+  for (const id of ids) {
+    const button = page.locator('#'+id+' > button');
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const section = id.includes('Section');
+    const inputs = page.locator(section ? '.section-title-input' : '.item-desc-input');
+    await expect(id.endsWith('BottomBtn') ? inputs.last() : inputs.first()).toBeFocused();
+  }
+  await expect(page.locator('#listEditPage button button')).toHaveCount(0);
+});
+
+test('section twisties use matching cached Font Awesome icons and info colour with keyboard state', async ({page}) => {
+  await openSections(page);
+  const toggle = page.locator('[data-section-id="a"] smd-button.section-toggle');
+  await expect(toggle.locator('button')).toHaveClass(/\bbtn-sm\b/);
+  await expect(toggle.locator('button')).toHaveAttribute('aria-expanded','true');
+  await expect(toggle.locator('i')).toHaveClass(/fa-caret-down/);
+  const icon = await toggle.locator('i').evaluate(async el => {
+    await document.fonts.load('900 32px "Font Awesome 6 Free"');
+    const css = getComputedStyle(el), pseudo = getComputedStyle(el,'::before');
+    return {font:css.fontFamily,size:parseFloat(css.fontSize),content:pseudo.content,loaded:document.fonts.check('900 32px "Font Awesome 6 Free"')};
+  });
+  expect(icon.font).toContain('Font Awesome 6 Free');
+  const otherSizes = await page.locator('.item-note-btn > button > i, .item-delete > button > i').evaluateAll(icons=>icons.map(el=>parseFloat(getComputedStyle(el).fontSize)));
+  expect(otherSizes.every(size=>size === icon.size)).toBe(true);
+  await expect(toggle.locator('button')).toHaveClass(/\bbtn-info\b/);
+  expect(icon.content).not.toBe('none');
+  expect(icon.loaded).toBe(true);
+  const fs = require('fs'), path = require('path');
+  const worker = fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8');
+  for (const asset of ['shared/vendor/fontawesome/css/fontawesome.min.css','shared/vendor/fontawesome/css/solid.min.css','shared/vendor/fontawesome/webfonts/fa-solid-900.woff2']) expect(worker).toContain('"'+asset+'"');
+  await toggle.locator('button').focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle.locator('button')).toHaveAttribute('aria-expanded','false');
+  await expect(toggle.locator('i')).toHaveClass(/fa-caret-right/);
+  await expect(toggle.locator('button')).toHaveClass(/\bbtn-sm\b/);
+  await expect(page.locator('[data-section-id="a"] .lol-section-items')).toBeHidden();
+  await page.keyboard.press('Space');
+  await expect(toggle.locator('button')).toHaveAttribute('aria-expanded','true');
+  await expect(page.locator('[data-section-id="a"] .lol-section-items')).toBeVisible();
+});
+
 async function drag(page, source, target, fraction = .5) {
   const s = await source.boundingBox(), t = await target.boundingBox();
   await page.mouse.move(s.x+s.width/2,s.y+s.height/2);

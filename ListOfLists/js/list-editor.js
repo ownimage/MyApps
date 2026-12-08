@@ -128,6 +128,7 @@ function listItemField(index, field, value) {
 
 function setItemNoteBtnClass(btn, item) {
   if (!btn) return;
+  btn = btn.querySelector('button') || btn;
   var hasNote = !!(item && item.note);
   btn.classList.toggle("btn-outline-info", hasNote);
   btn.classList.toggle("btn-info", !hasNote);
@@ -167,10 +168,10 @@ function initListItemsSortable() {
       group: {name:'lol-items', put:function(to, from, dragged) { return root || !dragged.classList.contains('lol-section'); }},
       onStart:function() { headerTarget = null; },
       onMove:function(event, original) {
+        var point = original && (original.touches ? original.touches[0] : original);
         headerTarget = null;
         el.querySelectorAll('.section-drop-target').forEach(function(row) { row.classList.remove('section-drop-target'); });
-        if (!event.dragged.classList.contains('lol-section') && original) {
-          var point = original.touches ? original.touches[0] : original;
+        if (!event.dragged.classList.contains('lol-section') && point) {
           el.querySelectorAll('.section-row').forEach(function(row) {
             var rect = row.getBoundingClientRect();
             // Leave the top edge as the root-level insertion boundary.
@@ -179,6 +180,13 @@ function initListItemsSortable() {
               row.classList.add('section-drop-target');
             }
           });
+        }
+        // A header is a drop destination, not a row to swap past. Keep it
+        // stationary until onEnd assigns the item, including when collapsed.
+        if (headerTarget) return false;
+        if (point && !event.dragged.classList.contains('lol-section') && event.related.classList.contains('lol-section')) {
+          var heading = event.related.querySelector('.section-row').getBoundingClientRect();
+          if (point.clientY <= heading.bottom && (event.willInsertAfter || point.clientY > heading.top + 5)) return false;
         }
         if (event.dragged.classList.contains('lol-section') && event.to !== el) return false;
       },
@@ -256,12 +264,12 @@ function getListEditPageContent(data, readOnly) {
       <textarea class="form-control" rows="3" ${readOnly ? "readonly" : ""} oninput="listField('description', this.value)">${escapeHtml(data.description || "")}</textarea>
     </div>
     <div>
-      <button class="btn btn-primary mb-2" id="listAddItemBtn" ${disabled} onclick="listAddItemTop()">Add List Item</button>
-      <button class="btn btn-primary mb-2" id="listAddSectionBtn" onclick="listAddSection(true)">Add Section</button>
+      <smd-button variant="primary" class="mb-2" id="listAddItemBtn" ${disabled} onclick="listAddItemTop()">Add List Item</smd-button>
+      <smd-button variant="primary" class="mb-2" id="listAddSectionBtn" onclick="listAddSection(true)">Add Section</smd-button>
       <lol-list-items id="listItemsList"></lol-list-items>
       <div class="mt-2">
-        <button class="btn btn-primary" id="listAddItemBottomBtn" ${disabled} onclick="listAddItem()">Add List Item</button>
-        <button class="btn btn-primary" id="listAddSectionBottomBtn" onclick="listAddSection(false)">Add Section</button>
+        <smd-button variant="primary" id="listAddItemBottomBtn" ${disabled} onclick="listAddItem()">Add List Item</smd-button>
+        <smd-button variant="primary" id="listAddSectionBottomBtn" onclick="listAddSection(false)">Add Section</smd-button>
       </div>
     </div>
   `;

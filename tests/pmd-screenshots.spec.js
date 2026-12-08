@@ -10,6 +10,23 @@ test('ListOfLists sections expanded collapsed and deletion screenshots', async (
   for (const mode of ['light','dark']) {
     await applyThemeAndWait(page,process.env.SCREENSHOT_THEME || 'superhero',mode);
     await page.setViewportSize({width:620,height:1000});
+    await expect(page.locator('smd-button#listAddItemBtn, smd-button#listAddItemBottomBtn, smd-button#listAddSectionBtn, smd-button#listAddSectionBottomBtn')).toHaveCount(4);
+    await expect(page.locator('smd-button.section-toggle > button > i.fa-caret-down')).toHaveCount(2);
+    await expect(page.locator('smd-button.section-toggle > button.btn-info')).toHaveCount(2);
+    const iconSizes = await page.locator('#listItemsList smd-button > button > i').evaluateAll(icons=>icons.map(icon=>getComputedStyle(icon).fontSize));
+    expect(new Set(iconSizes).size).toBe(1);
+    await expect(page.locator('smd-button.item-note-btn > button')).toHaveCount(4);
+    await expect(page.locator('smd-button.item-delete > button')).toHaveCount(4);
+    await expect(page.locator('.item-note-btn > button > i.fa-pencil')).toHaveCount(4);
+    await expect(page.locator('.item-delete > button > i.fa-trash-can, .section-delete > button > i.fa-trash-can')).toHaveCount(6);
+    const geometry = await page.evaluate(() => {
+      const field = document.querySelector('.item-desc-input').getBoundingClientRect();
+      return Array.from(document.querySelectorAll('#listItemsList smd-button > button')).map(button=> {
+        const r = button.getBoundingClientRect();
+        return Math.max(Math.abs(r.width-r.height),Math.abs(r.height-(field.height-2)));
+      });
+    });
+    expect(Math.max(...geometry)).toBeLessThan(.2);
     await page.screenshot({path:testInfo.outputPath(`lol-sections-${mode}-expanded.png`)});
     await page.locator('[data-section-id="a"] .section-toggle').click();
     await expect(page.locator('[data-section-id="a"] .lol-section-items')).toBeHidden();
@@ -1048,7 +1065,7 @@ test.describe('ListOfLists touch editor screenshots', () => {
       await page.locator('#listTitleInput').fill('Shopping');
       await page.locator('#listAddItemBottomBtn').tap();
       await expect(page.locator('input.item-desc-input')).toBeFocused();
-      const colours = await page.locator('#listAddItemBtn, #listAddItemBottomBtn').evaluateAll(buttons =>
+      const colours = await page.locator('#listAddItemBtn > button, #listAddItemBottomBtn > button').evaluateAll(buttons =>
         buttons.map(button => {
           const style = getComputedStyle(button);
           return [style.color, style.backgroundColor, style.borderColor, style.boxShadow, style.transform];
