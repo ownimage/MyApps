@@ -22,6 +22,7 @@ var memory = new MemoryTransport();
 try
 {
     CheckDesktop();
+    CheckMouseProbe();
     CheckMidiDeviceCallback();
     var config = new Configuration(folder);
     var transitions = new ConcurrentQueue<(OutputCode Code, bool Down)>();
@@ -235,6 +236,29 @@ try
         Require(frames.Count == beforeLongData, "WinMM long data is not decoded as a short MIDI message");
     }
 
+    static void CheckMouseProbe()
+    {
+        const string first = "mouse-a", second = "mouse-a-extended";
+        var probe = new MouseProbe();
+        probe.Begin(MouseProbeKind.Identify, first, exact: true, now: 0);
+        probe.Observe(first, 1000, 0, 0, now: 200);
+        probe.Observe(first, 20, 0, 0, now: 260);
+        probe.Observe(second, -20, 20, 0, now: 500);
+        Require(probe.Poll(600) is null && probe.Poll(1160) == new MouseProbe.Result(MouseProbeKind.Identify, second),
+            "Identify ignores the start click, samples every mouse, and selects the one that moved most");
+
+        probe.Begin(MouseProbeKind.Rotate, first, exact: true, now: 0);
+        probe.Observe(second, 0, 0, 1 << 6, now: 300);
+        probe.Observe(first, 0, 0, 1, now: 400);
+        Require(probe.Poll(450) is null, "button learn ignores other mice and left clicks");
+        probe.Observe(first, 0, 0, 1 << 8, now: 500);
+        Require(probe.Poll(500) == new MouseProbe.Result(MouseProbeKind.Rotate, first, 5), "button learn reports MB5");
+        probe.Begin(MouseProbeKind.Identify, "", exact: false, now: 0);
+        Require(probe.Poll(8000) == new MouseProbe.Result(MouseProbeKind.Identify, null), "identify times out without motion");
+        Require(MouseProbe.MatchesDevice(second, first, exact: false) && !MouseProbe.MatchesDevice(second, first, exact: true),
+            "exact dropdown selections distinguish devices and old substring filters still work");
+    }
+
     static void CheckDesktop()
     {
         Exception? error = null;
@@ -252,6 +276,10 @@ try
                 var pairingPanel = (StackPanel)((ScrollViewer)((TabItem)tabs.Items[1]).Content).Content;
                 Require(pairingPanel.Children.OfType<TextBox>().Select(field => field.Name)
                     .SequenceEqual(new[] { "PeerTicket" }), "PC pairing has one invitation field");
+                Require(window.FindName("MouseFilter") is ComboBox &&
+                    window.FindName("IdentifyMouse") is Button &&
+                    window.FindName("LearnRotate") is Button && window.FindName("LearnTranslate") is Button,
+                    "Mouse tab offers a device dropdown, Identify, and both button learners");
                 Require(app.Resources["PageBrush"] is System.Windows.Media.SolidColorBrush &&
                     app.Resources["AccentBrush"] is System.Windows.Media.SolidColorBrush, "Windows theme resources loaded");
                 app.Resources["SurfaceBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 40, 40));

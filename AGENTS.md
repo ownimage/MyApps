@@ -2,7 +2,7 @@ VENDOR THEME CSS IS READ-ONLY (2026-11-15, explicit user instruction): Under no 
 
 SHARED CHECKBOXES (2026-12-05): Use <smd-checkbox> for every app checkbox; never author native checkbox inputs outside shared/js/components/smd-checkbox.js. App-specific light-DOM styling must be scoped through smd-checkbox (for example .solar-chart-checkboxes smd-checkbox input), not a native checkbox type selector. tests/native-checkbox-guard.spec.js scans JS/HTML source lines, including CSS strings, for native checkbox type declarations. Run this guard whenever adding or changing checkbox markup/selectors; preserve the guard and shared component behavior.
 
-PCSERVER BUILD (2026-12-08, explicit user instruction): Rebuild both PCServer outputs after changes. From the repo root run `powershell -NoProfile -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The default builds `out` and `out-lite`, each with a `-next` fallback when in use. `-FrameworkDependent` is the explicit lightweight-only option.
+PCSERVER BUILD (2026-12-08, explicit user instruction): Rebuild only the lightweight PCServer package in `out`. From the repo root run `powershell -NoProfile -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The script replaces the old package after a successful publish. Close any instance running from `out` before replacing it.
 
 1: Ask questions if anything is not clear
 2: Ask questions if there are implementation options
@@ -2555,6 +2555,11 @@ Techniques / gotchas:
   above) and `tests/contrast.spec.js` "alert bars meet AA on every theme and mode".
 
 ## Session log
+
+### 2026-12-08 - PCServer lightweight out and mouse device discovery
+
+- `MyHID/PCServer/build.ps1` publishes framework-dependent into a staging directory and then replaces `out`. A running Windows process can allow the directory rename while keeping its DLL locked, so cleanup of the old build is retried on later builds. The launcher uses only `out`.
+- PCServer enumerates Windows Raw Input mouse paths. `MouseProbe` identifies the device from motion even with capture off and learns middle/Back/Forward from the selected source. New dropdown selections match full device paths. Legacy saved substring filters still work. Gated filtering selects which mouse generates mappings, while suppressing normal Windows mouse input requires All mice because the low-level hook cannot distinguish devices.
 
 ### 2026-12-08 - PCServer lightweight runtime rollout
 
