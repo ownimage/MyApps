@@ -13,6 +13,7 @@ using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -26,6 +27,8 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
     private const string EditorCookie = "myhid_pcserver_editor";
     private const string PhoneEntry = "/MyHID/connect";
     private const string EditorEntry = "/MyHID/editor";
+    private const string HostedPairEntry = "/pair/hosted";
+    private const string MyAppsOrigin = "https://ownimage.github.io";
     private readonly object _sync = new();
     private WebApplication? _app;
     private string? _invitation;
@@ -83,6 +86,8 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             Args = [], ContentRootPath = AppContext.BaseDirectory
         });
         builder.Logging.ClearProviders();
+        builder.Services.AddCors(options => options.AddPolicy("MyAppsPhone", policy => policy.WithOrigins(MyAppsOrigin)
+            .WithMethods("GET", "POST").WithHeaders("Authorization", "Content-Type", "X-MyHID-Invitation")));
         transport?.Invoke(builder);
         builder.WebHost.ConfigureKestrel(options =>
         {
@@ -95,6 +100,9 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         var app = builder.Build();
         _app = app;
         app.UseWebSockets();
+        app.UseWhen(context => context.Connection.LocalPort != PeerLink.Port &&
+            (context.Request.Path == HostedPairEntry || context.Request.Path.StartsWithSegments("/api")),
+            branch => branch.UseCors("MyAppsPhone"));
         app.Use(async (context, next) =>
         {
             if (context.Connection.LocalPort == PeerLink.Port)
@@ -114,8 +122,10 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             bool api = context.Request.Path.StartsWithSegments("/api");
             if (api || context.Request.Path.StartsWithSegments("/socket.io"))
             {
-                bool authorized = IsPairedBrowser(context.Request) || (api && IsEditorBrowser(context));
-                if (!authorized || !SameOrigin(context.Request))
+                bool authorized = IsMyAppsRequest(context.Request)
+                    ? api ? HasHostedCredential(context.Request) : context.WebSockets.IsWebSocketRequest
+                    : SameOrigin(context.Request) && (IsPairedBrowser(context.Request) || (api && IsEditorBrowser(context)));
+                if (!authorized)
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     return;
@@ -152,7 +162,8 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             app.MapGet("/MyHID/" + name, () => Results.File(Path.Combine(_web, "MyHID", name), type));
         app.MapGet("/pair", (HttpContext context) => Page(context, PairPage));
         app.MapGet("/phone-qr", (HttpContext context) => Page(context, QrPage));
-        app.MapPost("/pair", Pair);
+        app.MapPost("/pair", (HttpContext context) => Pair(context, hosted: false));
+        app.MapPost(HostedPairEntry, (HttpContext context) => Pair(context, hosted: true));
         app.MapGet("/socket.io/", PhoneSocket);
         app.MapGet("/api/mouse-capture", () => Results.Json(new { enabled = false }));
         app.MapGet("/api/layouts", () => Results.Json(new { layouts = Layouts() }));
@@ -248,10 +259,20 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         return Page(context, content);
     }
 
-    private IResult Pair(HttpContext context)
+    private static bool IsMyAppsRequest(HttpRequest request) =>
+        string.Equals(request.Headers.Origin.ToString(), MyAppsOrigin, StringComparison.Ordinal);
+
+    private bool HasHostedCredential(HttpRequest request)
+    {
+        string header = request.Headers.Authorization.ToString();
+        if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return false;
+        lock (_sync) return PeerLink.Matches(Stored(), header[7..]);
+    }
+
+    private IResult Pair(HttpContext context, bool hosted)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (!SameOrigin(context.Request)) return Results.StatusCode(403);
+        if (!(hosted ? IsMyAppsRequest(context.Request) : SameOrigin(context.Request))) return Results.StatusCode(403);
         string code = context.Request.Headers["X-MyHID-Invitation"].ToString();
         lock (_sync)
         {
@@ -260,6 +281,7 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             string credential = PeerLink.Token();
             config.ChangePairing(root => root["phoneToken"] = credential);
             _invitation = null;
+            if (hosted) return Results.Ok(new { token = credential });
             context.Response.Cookies.Append(Cookie, credential, new CookieOptions
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/",
@@ -298,18 +320,9 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             return;
         }
 
-        var credential = context.Request.Cookies[Cookie]!;
+        bool hosted = IsMyAppsRequest(context.Request);
+        bool ownsPhone = false;
         using var life = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        lock (_sync)
-        {
-            if (_controller is not null || !PeerLink.Matches(Stored(), credential))
-            {
-                context.Response.StatusCode = 409;
-                return;
-            }
-            _controller = life;
-            _controllerToken = credential;
-        }
 
         try
         {
@@ -321,7 +334,15 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             }), life.Token);
             using var hello = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
             hello.CancelAfter(TimeSpan.FromSeconds(5));
-            if (!(await Wire.Read(socket, hello.Token) ?? "").StartsWith("40", StringComparison.Ordinal)) return;
+            string? packet = await Wire.Read(socket, hello.Token);
+            if (packet is null || !packet.StartsWith("40", StringComparison.Ordinal)) return;
+            var credential = hosted ? HostedSocketToken(packet) : context.Request.Cookies[Cookie];
+            if (credential is null || !ClaimPhone(credential, life))
+            {
+                await Wire.Send(socket, "44" + Wire.Encode(new { message = "PCServer pairing required, or another phone is connected." }), life.Token);
+                return;
+            }
+            ownsPhone = true;
             await Wire.Send(socket, "40" + Wire.Encode(new { sid = id }), life.Token);
             var read = ReadPhone(socket, credential, life.Token);
             var send = SendPhone(socket, read, life.Token);
@@ -335,12 +356,35 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         }
         finally
         {
-            lock (_sync)
+            if (ownsPhone)
             {
-                output.Release("phone");
-                _controller = null;
-                _controllerToken = null;
+                lock (_sync)
+                {
+                    output.Release("phone");
+                    _controller = null;
+                    _controllerToken = null;
+                }
             }
+        }
+    }
+
+    private static string? HostedSocketToken(string packet)
+    {
+        if (!packet.StartsWith("40{", StringComparison.Ordinal)) return null;
+        using var auth = JsonDocument.Parse(packet.AsMemory(2));
+        return auth.RootElement.TryGetProperty("token", out var token) && token.ValueKind == JsonValueKind.String
+            ? token.GetString()
+            : null;
+    }
+
+    private bool ClaimPhone(string credential, CancellationTokenSource life)
+    {
+        lock (_sync)
+        {
+            if (_controller is not null || !PeerLink.Matches(Stored(), credential)) return false;
+            _controller = life;
+            _controllerToken = credential;
+            return true;
         }
     }
 
