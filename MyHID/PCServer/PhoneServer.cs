@@ -23,10 +23,15 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
 {
     public const int Port = 5000;
     private const string Cookie = "myhid_pcserver";
+    private const string EditorCookie = "myhid_pcserver_editor";
+    private const string PhoneEntry = "/MyHID/connect";
+    private const string EditorEntry = "/MyHID/editor";
     private readonly object _sync = new();
     private WebApplication? _app;
     private string? _invitation;
     private DateTime _expires;
+    private string? _editorTicket, _editorSession;
+    private DateTime _editorTicketExpires, _editorSessionExpires;
     private CancellationTokenSource? _controller;
     private string? _controllerToken;
     private readonly string _web = Path.Combine(AppContext.BaseDirectory, "web");
@@ -34,6 +39,16 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
 
     public bool Connected { get { lock (_sync) return _controller is not null; } }
     public bool Paired { get { lock (_sync) return Stored() is not null; } }
+
+    public string CreateEditorAddress()
+    {
+        lock (_sync)
+        {
+            _editorTicket = PeerLink.Token();
+            _editorTicketExpires = DateTime.UtcNow.AddMinutes(2);
+            return $"http://127.0.0.1:{Port}{EditorEntry}?ticket={_editorTicket}";
+        }
+    }
 
     public string Invite(string origin)
     {
@@ -96,11 +111,10 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
                 return;
             }
 
-            if (context.Request.Path.StartsWithSegments("/api") || context.Request.Path == "/socket.io/")
+            bool api = context.Request.Path.StartsWithSegments("/api");
+            if (api || context.Request.Path.StartsWithSegments("/socket.io"))
             {
-                string? credential = context.Request.Cookies[Cookie];
-                bool authorized;
-                lock (_sync) authorized = credential is not null && PeerLink.Matches(Stored(), credential);
+                bool authorized = IsPairedBrowser(context.Request) || (api && IsEditorBrowser(context));
                 if (!authorized || !SameOrigin(context.Request))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -117,18 +131,19 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         });
         app.UseStaticFiles(new StaticFileOptions
         {
-            FileProvider = new PhysicalFileProvider(Path.Combine(_web, "MyHID", "js")), RequestPath = "/MyHID/js"
+            FileProvider = new PhysicalFileProvider(Path.Combine(_web, "MyHID", "js")),
+            RequestPath = "/MyHID/js",
+            OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
         });
         app.UseStaticFiles(new StaticFileOptions
         {
             FileProvider = new PhysicalFileProvider(_icons), RequestPath = "/app-icon-cache"
         });
 
-        app.MapGet("/", () => Results.Redirect("/MyHID/"));
-        app.MapGet("/MyHID/", async () => Results.Content(
-            (await File.ReadAllTextAsync(Path.Combine(_web, "MyHID", "index.html")))
-                .Replace("<head>", "<head><base href=\"/MyHID/\"><script>window.myhidPCServer = true;</script>", StringComparison.Ordinal),
-            "text/html"));
+        app.MapGet("/", () => Results.Redirect(PhoneEntry));
+        app.MapGet("/MyHID/", (Delegate)ShowPhone);
+        app.MapGet(PhoneEntry, (Delegate)ShowPhone);
+        app.MapGet(EditorEntry, (Delegate)ShowEditor);
         foreach (var (name, type) in new (string, string)[]
         {
             ("manifest.json", "application/manifest+json"), ("icon.svg", "image/svg+xml"),
@@ -167,8 +182,75 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         finally { await _app.DisposeAsync(); _app = null; }
     }
 
+    private bool IsPairedBrowser(HttpRequest request)
+    {
+        string? credential = request.Cookies[Cookie];
+        lock (_sync) return credential is not null && PeerLink.Matches(Stored(), credential);
+    }
+
+    private async Task<IResult> ShowPhone(HttpContext context)
+    {
+        if (!IsPairedBrowser(context.Request))
+            return Page(context, UnpairedPage, StatusCodes.Status403Forbidden);
+        return await RenderPhone(context, editor: false);
+    }
+
+    private static bool IsEditorOrigin(HttpContext context) =>
+        context.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address) &&
+        context.Request.Host.Host == "127.0.0.1" && context.Request.Host.Port == Port;
+
+    private bool IsEditorBrowser(HttpContext context)
+    {
+        if (!IsEditorOrigin(context) || context.Request.Cookies[EditorCookie] is not { } credential) return false;
+        lock (_sync) return DateTime.UtcNow <= _editorSessionExpires && PeerLink.Matches(_editorSession, credential);
+    }
+
+    private async Task<IResult> ShowEditor(HttpContext context)
+    {
+        if (IsEditorOrigin(context) && context.Request.Query.TryGetValue("ticket", out var ticket))
+        {
+            lock (_sync)
+            {
+                if (DateTime.UtcNow <= _editorTicketExpires && PeerLink.Matches(_editorTicket, ticket.ToString()))
+                {
+                    _editorTicket = null;
+                    _editorSession = PeerLink.Token();
+                    _editorSessionExpires = DateTime.UtcNow.AddHours(8);
+                    context.Response.Cookies.Append(EditorCookie, _editorSession, new CookieOptions
+                    {
+                        HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/"
+                    });
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                    return Results.Redirect(EditorEntry);
+                }
+            }
+        }
+        else if (IsEditorBrowser(context))
+        {
+            return await RenderPhone(context, editor: true);
+        }
+
+        return Page(context, EditorUnavailablePage, StatusCodes.Status403Forbidden);
+    }
+
+    private async Task<IResult> RenderPhone(HttpContext context, bool editor)
+    {
+        string content = await File.ReadAllTextAsync(Path.Combine(_web, "MyHID", "index.html"), context.RequestAborted);
+        const string launchStart = "<!-- MyApps launch menu -->";
+        const string launchEnd = "<!-- End MyApps launch menu -->";
+        int start = content.IndexOf(launchStart, StringComparison.Ordinal);
+        int end = content.IndexOf(launchEnd, StringComparison.Ordinal);
+        if (start >= 0 && end > start) content = content.Remove(start, end + launchEnd.Length - start);
+        string editorFlag = editor ? "window.myhidPCServerEditor = true;" : "";
+        content = content.Replace("<head>",
+            $"<head><base href=\"/MyHID/\"><script>window.myhidPCServer = true;{editorFlag}</script>", StringComparison.Ordinal);
+        return Page(context, content);
+    }
+
     private IResult Pair(HttpContext context)
     {
+        context.Response.Headers.CacheControl = "no-store";
         if (!SameOrigin(context.Request)) return Results.StatusCode(403);
         string code = context.Request.Headers["X-MyHID-Invitation"].ToString();
         lock (_sync)
@@ -186,7 +268,7 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
                     "https://" + context.Request.Host, StringComparison.OrdinalIgnoreCase)
             });
         }
-        return Results.Ok();
+        return Results.Ok(new { open = PhoneEntry });
     }
 
     private static bool SameOrigin(HttpRequest request)
@@ -200,11 +282,11 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
             string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IResult Page(HttpContext context, string content)
+    private static IResult Page(HttpContext context, string content, int status = StatusCodes.Status200OK)
     {
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        return Results.Content(content, "text/html");
+        return Results.Content(content, "text/html", statusCode: status);
     }
 
     private async Task PhoneSocket(HttpContext context)
@@ -479,6 +561,24 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
         return Results.Json(new { ok = true });
     }
 
+    private const string EditorUnavailablePage = """
+        <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+        <title>MyHID layout editor</title>
+        <h1>Open the layout editor from PCServer</h1>
+        <p>In the PCServer window, open PhoneButtons and choose Edit application layouts.</p>
+        </html>
+        """;
+
+    private const string UnpairedPage = """
+        <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+        <title>Pair MyHID</title>
+        <body style="font: 1.1rem system-ui; max-width: 30rem; margin: 3rem auto; padding: 1rem">
+        <h1>Pair this browser</h1>
+        <p>In PCServer, open PhoneButtons and choose Show pairing QR. Scan it with your phone and tap Pair phone.</p>
+        <p>If pairing opened in a QR scanner's preview, open the invitation in your regular browser. If PCServer still shows a phone is paired, remove that pairing before creating a new invitation.</p>
+        </body></html>
+        """;
+
     private const string PairPage = """
         <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <title>Pair MyHID</title>
@@ -493,7 +593,8 @@ internal sealed class PhoneServer(Configuration config, PeerLink peer, InputRout
           try {
             const response = await fetch("/pair", { method: "POST", headers: { "X-MyHID-Invitation": code } });
             if (!response.ok) throw new Error("This invitation is unavailable. Create a new one in PCServer.");
-            location.replace("/MyHID/");
+            const result = await response.json();
+            location.replace(result.open);
           } catch (error) {
             document.getElementById("status").textContent = error.message;
             this.disabled = false;

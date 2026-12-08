@@ -71,6 +71,9 @@
     .myhid-layout-grid .myhid-grid-cell.dragging { cursor: grabbing; opacity: 0.6; border-color: var(--bs-danger); box-shadow: 0 0 0 2px var(--bs-danger); }
     .myhid-layout-grid .myhid-grid-cell.drag-over { border-color: var(--bs-success); box-shadow: 0 0 0 2px var(--bs-success); }
   </style>
+  <style>
+    .myhid-pcserver-editor [data-myhid-live] { display: none !important; }
+  </style>
 </head>
 
 <body id="smd-app">
@@ -84,15 +87,17 @@
       </button>
       <ul class="dropdown-menu">
         <li><a class="dropdown-item" onclick="openSettings()">Settings</a></li>
+        <!-- MyApps launch menu -->
         <li><hr class="dropdown-divider"></li>
         <li><a class="dropdown-item" href="../../">Launch</a></li>
+        <!-- End MyApps launch menu -->
         <li><hr class="dropdown-divider"></li>
         <li><a class="dropdown-item" onclick="openManageApp()">Manage App</a></li>
         <li><a class="dropdown-item" onclick="openManageLayout()">Manage Layout</a></li>
-        <li><a class="dropdown-item" onclick="openMouseCapture()">Manage mouse-capture</a></li>
-        <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item" onclick="connectServer()">Connect</a></li>
-        <li><a class="dropdown-item" onclick="disconnectServer()">Disconnect</a></li>
+        <li id="myhidLegacyMouseCaptureMenu"><a class="dropdown-item" onclick="openMouseCapture()">Manage mouse-capture</a></li>
+        <li data-myhid-live><hr class="dropdown-divider"></li>
+        <li data-myhid-live><a class="dropdown-item" onclick="connectServer()">Connect</a></li>
+        <li data-myhid-live><a class="dropdown-item" onclick="disconnectServer()">Disconnect</a></li>
       </ul>
     </div>
 
@@ -217,7 +222,7 @@
             <smd-badge id="connBadge" variant="secondary">Disconnected</smd-badge>
             <span id="connDetail" class="small text-body-secondary"></span>
           </div>
-          <div id="serverButtonGrid" class="mb-3" style="display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem">
+          <div id="serverButtonGrid" class="mb-3" data-myhid-live style="display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem">
             <button id="btnConnect" class="btn btn-success" onclick="connectServer()">Connect</button>
             <button id="btnDisconnect" class="btn btn-danger" onclick="disconnectServer()" disabled>Disconnect</button>
             <button id="btnPing" class="btn btn-primary" onclick="pingServer()" disabled>Ping</button>

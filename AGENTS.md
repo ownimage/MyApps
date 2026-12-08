@@ -2556,6 +2556,21 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-08 - MyApps-hosted PhoneButtons scans PCServer invitations
+
+- The hosted scanner previously reduced the PCServer `/pair#<token>` URL to scheme, host and port, leaving the legacy Socket.IO client with no pairing cookie. In `MyHID/js/settings-tab.js`, detect the full PCServer invitation before calling `myhidParseServerUrl`. Stop the camera and navigate to the invitation with the fragment intact. Plain Flask server QRs still fill the address fields.
+- The scanner callback regression failed before the change and passed after it for HTTPS and LAN invitations. The Playwright case could not run here because this workspace blocks loopback TCP to port 8080. The published MyApps copy needs the updated web assets and build number for this path.
+
+### 2026-12-08 - PCServer desktop browser layout editor
+
+- PhoneButtons' **Edit application layouts** action opens PCServer's loopback `/MyHID/editor` with a single-use ticket. The desktop editor cookie is separate from phone pairing and works for the layout APIs only. The shared MyHID client opens **Manage Layout** directly in editor mode without allocating the phone's WebSocket slot. PCServer omits the Launch menu block from both entry pages.
+- Use the `Delegate` route-handler overload when mapping a PCServer method of shape `Task<IResult>(HttpContext)`. The `RequestDelegate` overload silently discards the result and produces ASP0016.
+
+### 2026-12-08 - PCServer phone QR entry and Socket.IO polling error
+
+- PCServer's PhoneButtons QR flow must open the same-origin WebSocket-only client. On successful pairing, `PhoneServer.cs` returns `/MyHID/connect` as the uncached entry point. Both phone entry routes show pairing instructions if the browser lacks the pairing cookie. The `/socket.io` authentication check covers requests with or without the trailing slash.
+- The in-memory PCServer tests reproduced the old entry serving the socket client to an unpaired browser. The regression checks the QR response, uncached phone page, missing-cookie behaviour and actual Socket.IO WebSocket handshake.
+
 ### 2026-12-08 - PCServer lightweight out and mouse device discovery
 
 - `MyHID/PCServer/build.ps1` publishes framework-dependent into a staging directory and then replaces `out`. A running Windows process can allow the directory rename while keeping its DLL locked, so cleanup of the old build is retried on later builds. The launcher uses only `out`.
