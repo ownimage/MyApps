@@ -2,6 +2,9 @@
 //
 // Data-driven: the host sets
 //   items    = [{ description, done, note, noteOpen, date }, ...]
+//   Section entries are {type:'section', id, title, collapsed}; their following
+//   items carry sectionId. Each .lol-entry wraps a whole draggable unit, so
+//   notes move with their item and sections move with every child (even hidden).
 //   viewOnly = boolean (or the `view-only` attribute) — view mode: no drag handle
 //              and NO delete button, the description input is READONLY, but the
 //              done checkbox and the note (pencil) button/text stay LIVE.
@@ -104,6 +107,10 @@ class LolListItems extends HTMLElement {
   _onInput(e) {
     const target = e.target;
     if (!target || !target.classList) return;
+    if (target.classList.contains('section-title-input')) {
+      this._dispatch('lol-list-item-change', {index:this._indexFrom(target), field:'title', value:target.value});
+      return;
+    }
     if (target.classList.contains('item-desc-input')) {
       this._dispatch('lol-list-item-change', { index: this._indexFrom(target), field: 'description', value: target.value });
       return;
@@ -123,6 +130,17 @@ class LolListItems extends HTMLElement {
   _onClick(e) {
     const target = e.target;
     if (!target || !target.closest) return;
+    const toggle = target.closest('.section-toggle');
+    if (toggle) {
+      const index = this._indexFrom(toggle);
+      const item = this._items[index];
+      item.collapsed = !item.collapsed;
+      this._dispatch('lol-list-item-change', {index, field:'collapsed', value:item.collapsed});
+      toggle.closest('.lol-section').querySelector('.lol-section-items').hidden = item.collapsed;
+      toggle.setAttribute('aria-expanded', String(!item.collapsed));
+      toggle.textContent = item.collapsed ? '\u25b8' : '\u25be';
+      return;
+    }
     const noteBtn = target.closest('.item-note-btn');
     if (noteBtn) {
       const index = this._indexFrom(noteBtn);
@@ -134,7 +152,7 @@ class LolListItems extends HTMLElement {
       return;
     }
     const deleteBtn = target.closest('.btn-danger');
-    if (deleteBtn && deleteBtn.closest('.item-row')) {
+    if (deleteBtn && deleteBtn.closest('[data-item-index]')) {
       this._dispatch('lol-list-item-delete', { index: this._indexFrom(deleteBtn) });
     }
   }
@@ -148,7 +166,25 @@ class LolListItems extends HTMLElement {
     const ro = viewOnly ? 'readonly' : '';
     const items = this._items || [];
     let html = '';
+    let sectionOpen = false;
     items.forEach((item, i) => {
+      if (sectionOpen && (item.type === 'section' || item.sectionId !== sectionOpen)) {
+        html += '</div></div>';
+        sectionOpen = false;
+      }
+      if (item.type === 'section') {
+        sectionOpen = item.id;
+        const children = items.filter(child => child.type !== 'section' && child.sectionId === item.id);
+        html += '<div class="lol-entry lol-section" data-section-id="' + lolListItemsEscape(item.id) + '" data-entry-index="' + i + '">' +
+          '<div class="section-row d-flex align-items-center gap-2 px-2 py-1 mb-1" data-item-index="' + i + '">' +
+          (viewOnly ? '' : '<smd-draghandle class="drag-handle"></smd-draghandle>') +
+          '<smd-checkbox class="section-done-cb" disabled aria-label="Section complete" ' + (children.length && children.every(child => child.done) ? 'checked' : '') + '></smd-checkbox>' +
+          '<button type="button" class="btn btn-sm btn-secondary section-toggle" aria-label="Toggle section" aria-expanded="' + !item.collapsed + '">' + (item.collapsed ? '&#9656;' : '&#9662;') + '</button>' +
+          '<smd-input class="form-control section-title-input flex-grow-1" placeholder="Section title" value="' + lolListItemsEscape(item.title || '') + '" ' + ro + '></smd-input>' +
+          (viewOnly ? '' : '<button type="button" class="btn btn-sm btn-danger section-delete" title="Delete section">' + LOL_LIST_ITEMS_DELETE_SVG + '</button>') +
+          '</div><div class="lol-section-items"' + (item.collapsed ? ' hidden' : '') + '>';
+        return;
+      }
       const note = item.note || '';
       const handle = viewOnly ? '' : '<smd-draghandle class="drag-handle"></smd-draghandle>';
       const del = viewOnly ? '' : '<button type="button" class="btn btn-sm btn-danger d-flex align-items-center justify-content-center p-2 flex-shrink-0" title="Delete">' + LOL_LIST_ITEMS_DELETE_SVG + '</button>';
@@ -160,6 +196,7 @@ class LolListItems extends HTMLElement {
       const titleClass = dated && !viewOnly ? ' item-title-row w-100' : '';
       const rowClass = dated && !viewOnly ? ' dated-item-row flex-wrap' : ' flex-nowrap';
       html +=
+        '<div class="lol-entry lol-item" data-entry-index="' + i + '">' +
         '<div class="d-flex align-items-center gap-2 mb-1 item-row item-drag-card user-select-none rounded px-2 py-1' + rowClass + '" data-item-index="' + i + '">' +
           handle +
           '<smd-checkbox class="item-done-cb" id="itemDone' + i + '" ' + (item.done ? 'checked' : '') + '></smd-checkbox>' +
@@ -170,9 +207,17 @@ class LolListItems extends HTMLElement {
         '</div>' +
         '<div class="item-note-row mb-1 ms-4' + (this._noteOpen(item) ? '' : ' d-none') + '" id="itemNoteRow' + i + '" data-item-index="' + i + '">' +
           '<textarea class="form-control" rows="2" placeholder="Note">' + lolListItemsEscape(note) + '</textarea>' +
-        '</div>';
+        '</div></div>';
     });
+    if (sectionOpen) html += '</div></div>';
     this.innerHTML = html;
+  }
+
+  updateSectionCompletion() {
+    this.querySelectorAll('.lol-section').forEach(section => {
+      const children = this._items.filter(item => item.type !== 'section' && item.sectionId === section.dataset.sectionId);
+      section.querySelector('.section-done-cb').checked = !!children.length && children.every(item => item.done);
+    });
   }
 }
 

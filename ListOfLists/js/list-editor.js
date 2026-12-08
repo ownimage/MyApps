@@ -7,6 +7,47 @@ var listsBuffer = null;
 var isNewList = false;
 var listsTargetCategoryIndex = -1;
 var listItemsSortable = null;
+var listSectionSortables = [];
+
+function listAddSection(top) {
+  if (!listsBuffer) return;
+  if (!listsBuffer.items) listsBuffer.items = [];
+  var section = {type: 'section', id: 'section_' + Date.now() + '_' + Math.random().toString(36).slice(2), title: '', collapsed: false};
+  listsBuffer.items[top ? 'unshift' : 'push'](section);
+  renderListItems();
+  var inputs = $id('listItemsList').querySelectorAll('.section-title-input');
+  var input = inputs[top ? 0 : inputs.length - 1];
+  input.focus();
+  input.scrollIntoView({block:'nearest'});
+}
+
+function listDeleteSection(index) {
+  var section = listsBuffer.items[index];
+  var children = listsBuffer.items.filter(function(item) { return item.type !== 'section' && item.sectionId === section.id; });
+  function remove(deleteChildren) {
+    listsBuffer.items = listsBuffer.items.filter(function(item) {
+      if (item === section) return false;
+      if (item.sectionId !== section.id) return true;
+      if (deleteChildren) return false;
+      delete item.sectionId;
+      return true;
+    });
+    renderListItems();
+  }
+  if (!children.length) { remove(false); return; }
+  showSmdModal({
+    title:'Delete Section?',
+    content:'Delete section "' + escapeHtml(section.title || 'Untitled section') + '"? Delete its items too, or orphan them to keep them outside a section.',
+    buttons:[
+      {text:'Cancel',variant:'secondary',action:'cancel'},
+      {text:'Orphan items',variant:'primary',action:'orphan'},
+      {text:'Delete items',variant:'danger',action:'delete'}
+    ],
+    onAction:function(detail) {
+      if (detail.action === 'orphan' || detail.action === 'delete') remove(detail.action === 'delete');
+    }
+  });
+}
 
 function listField(field, value) {
   if (!listsBuffer) return;
@@ -23,7 +64,7 @@ function ensureListItemDates() {
   if (!listsBuffer.items) listsBuffer.items = [];
   var today = typeof getTodayStr === "function" ? getTodayStr() : new Date().toISOString().slice(0, 10);
   listsBuffer.items.forEach(function(item) {
-    if (!item.date) item.date = today;
+    if (item.type !== 'section' && !item.date) item.date = today;
   });
 }
 function listAddItem() {
@@ -55,6 +96,7 @@ function listAddItemTop() {
 
 function listDeleteItem(index) {
   if (!listsBuffer || !listsBuffer.items) return;
+  if (listsBuffer.items[index].type === 'section') { listDeleteSection(index); return; }
   var itemText = (listsBuffer.items[index] && listsBuffer.items[index].description) ? listsBuffer.items[index].description : "Unnamed list item";
   showSmdModal({
     title: "Delete List Item?",
@@ -74,6 +116,7 @@ function listDeleteItem(index) {
 function listItemField(index, field, value) {
   if (!listsBuffer || !listsBuffer.items) return;
   listsBuffer.items[index][field] = value;
+  if (field === 'done') $id('listItemsList').updateSectionCompletion();
   if (field === "note") {
     var list = $id("listItemsList");
     if (list) {
@@ -100,41 +143,75 @@ function renderListItems() {
   // Refresh the Add controls with their rows. Reusing the tapped DOM node
   // retains touch :hover even after focus moves into the new description.
   // Inline onclick attributes preserve the actions when these controls clone.
-  ["listAddItemBtn","listAddItemBottomBtn"].forEach(function(id) {
+  ["listAddItemBtn","listAddItemBottomBtn","listAddSectionBtn","listAddSectionBottomBtn"].forEach(function(id) {
     var button = $id(id);
     if (button) button.replaceWith(button.cloneNode(true));
   });
-  var topBtn = $id("listAddItemBtn");
-  if (topBtn) {
-    topBtn.classList.toggle("d-none", items.length < 1);
-  }
+  ['listAddItemBtn', 'listAddSectionBtn'].forEach(function(id) {
+    var topBtn = $id(id);
+    if (topBtn) topBtn.classList.toggle('d-none', items.length < 1);
+  });
   initListItemsSortable();
 }
 
 function initListItemsSortable() {
-  if (listItemsSortable) {
-    listItemsSortable.destroy();
-    listItemsSortable = null;
-  }
+  destroyListEditTransient();
   if (typeof Sortable === "undefined") return;
   var el = $id("listItemsList");
   if (!el || !listsBuffer) return;
   if (!el.querySelector(".drag-handle")) return;
-  listItemsSortable = new Sortable(el, {
-    handle: ".drag-handle",
-    draggable: ".item-row",
-    animation: 150,
-    onEnd: function() {
-      if (!listsBuffer || !listsBuffer.items) return;
-      var reordered = [];
-      el.querySelectorAll(".item-row").forEach(function(row) {
-        var idx = parseInt(row.getAttribute("data-item-index"), 10);
-        if (idx >= 0 && idx < listsBuffer.items.length) reordered.push(listsBuffer.items[idx]);
-      });
-      if (reordered.length !== listsBuffer.items.length) return;
-      listsBuffer.items = reordered;
-      renderListItems();
-    }
+  var headerTarget = null;
+  function options(root) {
+    return {
+      handle: '.drag-handle', draggable: '.lol-entry', animation: 150,
+      group: {name:'lol-items', put:function(to, from, dragged) { return root || !dragged.classList.contains('lol-section'); }},
+      onStart:function() { headerTarget = null; },
+      onMove:function(event, original) {
+        headerTarget = null;
+        el.querySelectorAll('.section-drop-target').forEach(function(row) { row.classList.remove('section-drop-target'); });
+        if (!event.dragged.classList.contains('lol-section') && original) {
+          var point = original.touches ? original.touches[0] : original;
+          el.querySelectorAll('.section-row').forEach(function(row) {
+            var rect = row.getBoundingClientRect();
+            // Leave the top edge as the root-level insertion boundary.
+            if (point.clientX >= rect.left && point.clientX <= rect.right && point.clientY > rect.top + 5 && point.clientY < rect.bottom) {
+              headerTarget = row.parentElement;
+              row.classList.add('section-drop-target');
+            }
+          });
+        }
+        if (event.dragged.classList.contains('lol-section') && event.to !== el) return false;
+      },
+      onEnd:function(event) {
+        if (headerTarget && !event.item.classList.contains('lol-section')) {
+          headerTarget.querySelector('.lol-section-items').prepend(event.item);
+        }
+        var reordered = [];
+        function collect(container, sectionId) {
+          Array.from(container.children).forEach(function(entry) {
+            if (!entry.classList.contains('lol-entry')) return;
+            var item = listsBuffer.items[Number(entry.dataset.entryIndex)];
+            if (!item) return;
+            if (item.type === 'section') {
+              delete item.sectionId;
+              reordered.push(item);
+              collect(entry.querySelector('.lol-section-items'), item.id);
+            } else {
+              if (sectionId) item.sectionId = sectionId;
+              else delete item.sectionId;
+              reordered.push(item);
+            }
+          });
+        }
+        collect(el, null);
+        if (reordered.length === listsBuffer.items.length) listsBuffer.items = reordered;
+        renderListItems();
+      }
+    };
+  }
+  listItemsSortable = new Sortable(el, options(true));
+  el.querySelectorAll('.lol-section-items').forEach(function(container) {
+    listSectionSortables.push(new Sortable(container, options(false)));
   });
 }
 
@@ -180,9 +257,11 @@ function getListEditPageContent(data, readOnly) {
     </div>
     <div>
       <button class="btn btn-primary mb-2" id="listAddItemBtn" ${disabled} onclick="listAddItemTop()">Add List Item</button>
+      <button class="btn btn-primary mb-2" id="listAddSectionBtn" onclick="listAddSection(true)">Add Section</button>
       <lol-list-items id="listItemsList"></lol-list-items>
       <div class="mt-2">
         <button class="btn btn-primary" id="listAddItemBottomBtn" ${disabled} onclick="listAddItem()">Add List Item</button>
+        <button class="btn btn-primary" id="listAddSectionBottomBtn" onclick="listAddSection(false)">Add Section</button>
       </div>
     </div>
   `;
@@ -275,6 +354,8 @@ function buildListEditPage(readOnly) {
 }
 
 function destroyListEditTransient() {
+  listSectionSortables.forEach(function(sortable) { sortable.destroy(); });
+  listSectionSortables = [];
   if (listItemsSortable) {
     listItemsSortable.destroy();
     listItemsSortable = null;

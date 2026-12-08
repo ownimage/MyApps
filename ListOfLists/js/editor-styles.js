@@ -1,4 +1,19 @@
 var LISTS_EDITOR_STYLES = `
+  #listItemsList .lol-section {
+    position: relative;
+  }
+  #listItemsList .lol-section::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 4px;
+    width: 3px;
+    background: var(--bs-primary);
+    pointer-events: none;
+  }
+  #listItemsList .section-title-input { min-width: 0; }
+  #listItemsList .section-drop-target { outline: 2px solid var(--bs-primary); outline-offset: -2px; }
   .item-drag-card {
     -webkit-user-select: none;
     user-select: none;

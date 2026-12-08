@@ -3,6 +3,25 @@ const { createScreenshotAllThemes, seedOneDriveSettings, stubOneDriveBrowser } =
 
 const sampleImagesData = require("../shared/sampleImages.json");
 
+test('ListOfLists sections expanded collapsed and deletion screenshots', async ({page}, testInfo) => {
+  const {openSections} = require('./lol-sections-helpers');
+  const {applyThemeAndWait} = require('./theme-controls');
+  await openSections(page);
+  for (const mode of ['light','dark']) {
+    await applyThemeAndWait(page,process.env.SCREENSHOT_THEME || 'superhero',mode);
+    await page.setViewportSize({width:620,height:1000});
+    await page.screenshot({path:testInfo.outputPath(`lol-sections-${mode}-expanded.png`)});
+    await page.locator('[data-section-id="a"] .section-toggle').click();
+    await expect(page.locator('[data-section-id="a"] .lol-section-items')).toBeHidden();
+    await page.screenshot({path:testInfo.outputPath(`lol-sections-${mode}-collapsed.png`)});
+    await page.locator('[data-section-id="a"] .section-delete').click();
+    await expect(page.locator('smd-modal .smd-dialog')).toBeVisible();
+    await page.screenshot({path:testInfo.outputPath(`lol-sections-${mode}-delete.png`)});
+    await page.getByRole('button',{name:'Cancel',exact:true}).last().click();
+    await page.locator('[data-section-id="a"] .section-toggle').click();
+  }
+});
+
 test.describe('Solar graph views',()=>{
 test.use({deviceScaleFactor:3});
 test('Solar day zoom windows desktop and mobile',async({page})=>{
