@@ -62,34 +62,95 @@ smd-tabs .smd-tab-btn.text-bg-primary {
 }
 
 /* smd-contrast:start */
-.btn-primary, .btn-danger {
-  --bs-btn-hover-color: #000;
-}
-.btn-primary:hover, .btn-primary:focus-visible,
-.btn-danger:hover, .btn-danger:focus-visible {
+.btn-primary:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled),
+.btn-primary:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover,
+.btn-primary:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible,
+.btn-danger:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled),
+.btn-danger:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover,
+.btn-danger:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible {
   color: #000 !important;
 }
-.btn-success, .btn-warning, .btn-info {
-  --bs-btn-color: #000;
-  --bs-btn-hover-color: #272b30;
-  --bs-btn-active-color: #000;
-  --bs-btn-disabled-color: #000;
-}
-.btn-success,
-.btn-success:active,
-.btn-success:disabled, .btn-success.disabled,
-.btn-warning,
-.btn-warning:active,
-.btn-warning:disabled, .btn-warning.disabled,
-.btn-info,
-.btn-info:active,
-.btn-info:disabled, .btn-info.disabled {
+.btn-secondary:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled) {
   color: #000 !important;
 }
-.btn-success:hover, .btn-success:focus-visible,
-.btn-warning:hover, .btn-warning:focus-visible,
-.btn-info:hover, .btn-info:focus-visible {
+.btn-success:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled),
+.btn-success:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible,
+.btn-success:not(:disabled):not(.disabled):active, .btn-success:not(:disabled):not(.disabled).active,
+.btn-info:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled),
+.btn-info:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible,
+.btn-info:not(:disabled):not(.disabled):active, .btn-info:not(:disabled):not(.disabled).active {
+  color: #000 !important;
+}
+.btn-success:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover,
+.btn-info:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover {
   color: #272b30 !important;
+}
+.btn-warning:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled),
+.btn-warning:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover,
+.btn-warning:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible,
+.btn-warning:not(:disabled):not(.disabled):active, .btn-warning:not(:disabled):not(.disabled).active {
+  color: #000 !important;
+}
+.badge.text-bg-secondary {
+  color: #000 !important;
+}
+.badge.text-bg-success {
+  color: #272b30 !important;
+}
+.badge.text-bg-danger {
+  color: #000 !important;
+}
+.badge.text-bg-warning {
+  color: #272b30 !important;
+}
+.badge.text-bg-info {
+  color: #272b30 !important;
+}
+.btn-primary:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled) {
+  background-image: none !important;
+}
+.btn-primary:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible {
+  background-image: none !important;
+}
+.btn-secondary:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled) {
+  background-image: none !important;
+}
+.btn-secondary:not(:active):not(.active):not(:focus-visible):not(:disabled):not(.disabled):hover {
+  background-image: none !important;
+}
+.btn-secondary:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible {
+  background-image: none !important;
+}
+.btn-success:not(:disabled):not(.disabled):active, .btn-success:not(:disabled):not(.disabled).active {
+  background-image: none !important;
+}
+.btn-danger:not(:hover):not(:focus-visible):not(:active):not(.active):not(:disabled):not(.disabled) {
+  background-image: none !important;
+}
+.btn-danger:not(:active):not(.active):not(:disabled):not(.disabled):focus-visible {
+  background-image: none !important;
+}
+.btn-warning:not(:disabled):not(.disabled):active, .btn-warning:not(:disabled):not(.disabled).active {
+  background-image: none !important;
+}
+.btn-info:not(:disabled):not(.disabled):active, .btn-info:not(:disabled):not(.disabled).active {
+  background-image: none !important;
+}
+smd-tabs .smd-tab-btn.text-bg-primary:not(:hover):not(:focus-visible):not(:active) {
+  color: #000 !important;
+  background-image: none !important;
+}
+smd-tabs .smd-tab-btn.text-bg-primary:hover:not(:focus-visible):not(:active) {
+  color: #000 !important;
+  background-image: none !important;
+}
+smd-tabs .smd-tab-btn.text-bg-primary:focus-visible:not(:active) {
+  color: #000 !important;
+  background-image: none !important;
+}
+smd-tabs .smd-tab-btn.text-bg-primary:active {
+  color: #000 !important;
+  background-image: none !important;
 }
 cmd-countdown-card .text-secondary {
   color: #aaa !important;
@@ -126,6 +187,10 @@ smd-checkbox input[type="checkbox"] {
   --smd-inactive-muted: #adb5bd;
   --smd-inactive-box: #868e96;
   --smd-inactive-caret: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23ced4da' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+  /* Tick for a disabled CHECKED checkbox. This LIGHT mode uses the dark inactive
+     palette (its page is dark), so it needs the light tick - the shared light
+     default (#495057) is only 1.4:1 on #343a40. Mirrors shared/css/themes/dark.css. */
+  --smd-inactive-tick: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23adb5bd' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e");
 }
 
 /* INACTIVE controls (and the list-item rows): this theme's LIGHT mode still
@@ -137,3 +202,20 @@ smd-checkbox input[type="checkbox"] {
 :root {
   --pmd-tasks-row-background: color-mix(in hsl, var(--bs-body-bg) 88%, var(--bs-body-color));
 }
+/* solar-palette:start */
+:root {
+  --solar-clock-ink: rgb(39, 43, 48);
+  --solar-card-ink: rgb(175, 175, 175);
+  --solar-card-ink-rgb: 175, 175, 175;
+  --solar-ink: rgb(182, 182, 182);
+  --solar-ink-rgb: 182, 182, 182;
+  --solar-card-danger: rgb(238, 95, 91);
+  --solar-card-warning: rgb(248, 148, 6);
+  --solar-card-success: rgb(98, 196, 98);
+  --solar-series-solar: rgb(248, 148, 6);
+  --solar-series-grid: rgb(91, 192, 222);
+  --solar-series-home: rgb(98, 196, 98);
+  --solar-series-battery: rgb(134, 104, 189);
+  --solar-series-battery-level: rgb(238, 95, 91);
+}
+/* solar-palette:end */

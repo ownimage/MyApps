@@ -38,7 +38,7 @@ function serverError(status, message, url, body) {
   if (status === 0) {
     message = message + networkDiagnostics(url) +
       " (The Flask server may be down or unreachable, CORS may be blocking the request," +
-      " or the Flask URL in app Settings may be wrong.)";
+      (isSolarServerMode() ? ".)" : " or the Flask URL in app Settings may be wrong.)");
   }
   var err = new Error(message);
   err.status = status;
@@ -102,12 +102,26 @@ var solarApi = {
     });
   },
 
+  getDashboard: function () {
+    return this._fetch("/api/dashboard", { credentials: "same-origin" })
+      .then(function (r) { return r.json(); });
+  },
+
   getPowerDates: function () {
     return this._fetch("/api/power_data").then(function (r) { return r.json(); });
   },
 
   getPowerData: function (date) {
     return this._fetch("/api/power_data?date=" + encodeURIComponent(date))
+      .then(function (r) { return r.json(); });
+  },
+
+  getEnergyValues: function (period) {
+    return this._fetch("/api/energy_values?period=" + encodeURIComponent(period)).then(function (r) { return r.json(); });
+  },
+
+  getEnergyData: function (period, value) {
+    return this._fetch("/api/energy_data?period=" + encodeURIComponent(period) + "&value=" + encodeURIComponent(value))
       .then(function (r) { return r.json(); });
   },
 

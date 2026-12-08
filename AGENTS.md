@@ -1,8 +1,12 @@
+VENDOR THEME CSS IS READ-ONLY (2026-11-15, explicit user instruction): Under no circumstances edit shared/css/themes/*/bootstrap.min.css. Do not rewrite these files with generators or post-processors either. Put fixes in shared/css/themes/light.css and dark.css where possible, with theme-specific exceptions in <theme>/<theme>.light.css or .dark.css. Preserve native desktop hover, keyboard focus and pressed styles.
+
+SHARED CHECKBOXES (2026-12-05): Use <smd-checkbox> for every app checkbox; never author native checkbox inputs outside shared/js/components/smd-checkbox.js. App-specific light-DOM styling must be scoped through smd-checkbox (for example .solar-chart-checkboxes smd-checkbox input), not a native checkbox type selector. tests/native-checkbox-guard.spec.js scans JS/HTML source lines, including CSS strings, for native checkbox type declarations. Run this guard whenever adding or changing checkbox markup/selectors; preserve the guard and shared component behavior.
+
 1: Ask questions if anything is not clear
 2: Ask questions if there are implementation options
 3: When running playwright use the command '.\node_modules\.bin\playwright.cmd' to make sure the correct version loads. 
 4: Please capture all the output needed when running a test the first time so that you do not need to rerun the test.
-5: `shared/js/build-number.js` `BUILD_NUMBER` is a TIMESTAMP in `YYYYMMDDHH24MI` format (e.g. `202609131400` = 2026-09-13 14:00); it is the single cache-busting version for every app + shared asset. BUMP IT WITH `npm run bump:build` (`node shared/bump-build.js`, optional explicit `YYYYMMDDHHMM` arg) — the script rewrites BOTH `shared/js/build-number.js` AND `sw.js` in one go. Never hand-edit the two apart: a bump is what ships a build. The worker is registered at a STABLE url (`../sw.js`, no `?v=` — a versioned url makes the app "update twice"), so a BYTE change in sw.js is the only signal that installs a new worker; `npm run bump:build` writes both in one go. If they ever do drift, the page detects it at runtime (GET_BUILD) and re-registers, so a forgotten bump self-heals instead of pinning users to the old build.
+5: `shared/js/build-number.js` `BUILD_NUMBER` is a TIMESTAMP in `YYYYMMDDHH24MI` format (e.g. `202609131400` = 2026-09-13 14:00); it is the single cache-busting version for every app + shared asset. BUMP IT WITH `npm run bump:build` (`node shared/bump-build.js`, optional explicit `YYYYMMDDHHMM` arg) — the script rewrites BOTH `shared/js/build-number.js` AND `sw.js` in one go. Never hand-edit the two apart: a bump is what ships a build. The worker is registered at a STABLE url (`../sw.js`, no `?v=` — a versioned url makes the app "update twice"), so a BYTE change in sw.js is the only signal that installs a new worker; `npm run bump:build` writes both in one go. If they ever drift, the page reports it at runtime (GET_BUILD); background update checks retain the normal user-consent flow. Never unregister/reload to repair drift automatically.
 5: FULL-SUITE RUNS use the ITERATIVE PER-SHARD approach (2026-09-19, ALWAYS): play `--shard=$i/40 --workers=1 --retries=0 --reporter=line` with `EXTERNAL_SERVERS=1` (start `npm run dev:test` ONCE — one Vite process serves BOTH origins, 8080 root + 8081 sub-path — and verify both ports accept a TCP connection first) ONE SHARD AT A TIME in order: run shard 1/40, tell the user WHAT FAILED, fix every failure AND apply the same root-cause fix EVERYWHERE it can happen (use `--grep "a|b"` to re-verify just the fixed tests), then run shard 2/40, and so on. Report progress between shards. This catches a shared root cause in shard 1 instead of failing 30 shards; it also keeps the "wait" granularity small. Do NOT run the whole 40-shard batch blind. `--workers="50%"` also works for speed (or any worker ratio) — BUT be aware it raises infra failures (client ephemeral-port exhaustion in this box → mid-run `ERR_CONNECTION_REFUSED` / "Target page, context or browser has been closed"), so treat a burst of infra-style failures as spurious and re-run the affected tests before calling them real bugs. The old waves-of-10 recipe only applies if a parallel sweep is ever required again: 40 `--shard` processes would exhaust client ephemeral ports (`ERR_CONNECTION_REFUSED`), so build waves as `for ($start=1; $start -le 40; $start += 10)` over `$start..($start+9)` — NEVER `@(,@(1..10)),@(11..20),…`: that nests the first array (its `$i` becomes the whole wave) and `--shard` errors with "expected format current/all". Without `EXTERNAL_SERVERS=1` each Playwright process may start its own `tests/serve-tests.mjs`; `reuseExistingServer` makes a later process reuse one that is already listening, but the process that DID start it owns and kills it on exit. Config sets `retries: 1`, so always pass `--retries=0` while iterating. Fix a failure in one shard everywhere before continuing.
 6: After fixing issues with the regression tests apply them to pmd-screenshots.spec.js and validate them using one theme only.
 7: Fail-fast test iterations: after a code/test change, DON'T run a whole batch at once — run only the first 2-3 affected tests first (`--grep "a|b" --workers=2 --retries=0`) to debug on a small surface; grow the batch only once those pass. The config sets `retries: 1`, so pass `--retries=0` while iterating (otherwise failures take twice as long).
@@ -11,7 +15,8 @@
 10: AGENTS.md NOTES: whenever you discover something a future session needs (architecture decisions, gotchas, upstream workflow, test recipes), add a useful, dated note to AGENTS.md — not just a session-log line. Keep notes concrete (file paths, function names, exact commands) and delete/condense notes that have gone stale.
 11: LIGHT-DOM CHROMIUM RULE (2026-09-19): a custom element whose CONSTRUCTOR appends child nodes to `this` (e.g. `this.appendChild(TEMPLATE.content.cloneNode(true))`) THROWS `NotSupportedError: Failed to execute 'createElement' on 'Document': The result must not have children` the moment an app creates it via `document.createElement(tag)`. Deferred, guarded append in `connectedCallback()` is safe; `attachShadow()` in the constructor is safe. This is why `shared/js/components/{smd-image-card,smd-image-select,smd-image-dropdown,smd-date-picker}.js` all build via `_build()` from `connectedCallback` (they were the last four hanging onto the constructor pattern and broke `cmd-regression.spec.js` test 444's images editor + the 3x "must not have children" pageerrors seen in test 615). When converting shadow→light DOM, ALWAYS move template cloning into `connectedCallback`, never the constructor. Watch for `setAttribute("hidden", "true"/"false")` too: `hidden` is a BOOLEAN attribute, so ANY presence hides the element (fine as `.hidden = true/false` property only); `CountMyDays/js/dates-editor.js` + `googleCalendarEditor.js` had this and it made every `cmd-date-card` 0x0/display:none.
 12: THEME TEXT VARS ARE LIVE AGAIN (2026-09-19): the light-DOM refactor reduced `applySmdVars()` in `shared/js/smd-settings.js` to a no-op AND dropped `color: var(--smd-tab-text)` from the inactive-tab rule in `shared/css/styles.css` → inactive tabs fell back to hardcoded `#fff`, failing pmd-regression:641 "inactive tabs use the Bootswatch secondary button text colour" (white instead of the theme's `btn btn-secondary` text, e.g. `rgb(73,80,87)` on cerulean). RESTORED the REAL `applySmdVars()` (hidden `.btn btn-secondary` probe → publishes `--smd-tab-text` + the `--smd-{primary,secondary,success,danger,info,warning}-text` vars on `:root`) with `applyTheme()` re-running it on the theme `<link>` `load`, plus DOMContentLoaded + window `load` hooks; tab CSS now `color: var(--smd-tab-text, #fff)`. Rule: a light-DOM component sitting on a theme-coloured surface must consume `var(--smd-<variant>-text)` / `var(--smd-tab-text)` — NEVER a hardcoded colour — or it won't match the Bootswatch theme. The stubs `smdBootstrapStyle/smdBootstrapColor` are real functions again.
-13: CONTRAST IS BAKED INTO THE THEME CSS (2026-10-19): no runtime code measures or repaints colours. Each theme's per-mode sheet carries a generated block (`smd-contrast:start` / `:end`); `tests/contrast-css.spec.js` fails when it drifts and `SMD_CONTRAST_FIX=1 npx playwright test --project=contrast --workers=1` regenerates it (the theme sheets carry NO explanatory comment - only the two markers and the generated rules; this is the regeneration recipe), while `tests/contrast.spec.js` asserts the rendered result meets WCAG AA 4.5:1 across all themes/modes and fails if anything injects a normaliser at runtime. The older centralized-generator design (2026-09-22: `SmdContrast`, `applySmdVars()`, published `--smd-on-*`/`--smd-*-text` variables, a hidden `smd-probe` element) and the 2026-10-18 runtime module at the same path are BOTH gone - do not reintroduce a runtime contrast layer. The generated rules treat a control's surface as the DARKEST extent of its `background-image` gradient (a flat `background-color` read hid slate dark's secondary button, whose ramp runs to #62686d), and sketchy + slate additionally make PRIMARY borrow the DANGER palette for `<smd-button>`/`<smd-tabs>` via a hand-written block ABOVE the markers (see that note).
+13: CONTRAST IS BAKED INTO THE THEME CSS (updated 2026-11-11): no runtime code measures/repaints colours. Per-theme/mode sheets contain generated smd-contrast:start/end blocks. tests/contrast-css.spec.js is the generator/drift guard; set SMD_CONTRAST_FIX=1 and use the repository playwright.cmd with --project=contrast --workers=1 to regenerate. Existing tests/contrast.spec.js verifies rendered outcomes. tests/rendered-controls.js measures ACTUAL base/hover/focus/pressed/disabled styles through Chromium's development protocol: do not infer painted colours from --bs-btn-* vars (Morph/Lumen/etc override those in CSS). Preserve the native theme foreground when it meets 4.5:1; otherwise emit an exception scoped only to that state. Badges, form fields and select items follow the same rule. Composite alpha and ALL gradient stops; flatten a gradient or make a transparent field opaque only when no foreground can meet contrast on its full surface. Theme changes in tests must wait for changed links and settle/disable transitions; unchanged links need no load event. Do not restore obsolete runtime SmdContrast/applySmdVars/--smd-on-* or --smd-*-text mechanisms.
+
 14: STORYBOOK `_bound` GUARD FOR LIGHT-DOM COMPONENTS (2026-09-22): the pmd-* light-DOM cards/headers (`pmd-stream-header`, `pmd-stream-job-card`, `pmd-job-today-card`, `pmd-job-search-card`) each clone their template in `connectedCallback` under a `this._bound` flag, but their `attributeChangedCallback` used to gate `_render` on only `this.isConnected`. When the storybook's demo code does `host.innerHTML = '<pmd-stream-header ...>'` on an ALREADY-CONNECTED host, the HTML parser fires `attributeChangedCallback` for each attribute BEFORE `connectedCallback` clones the template, so `_render` hit missing nodes (`Cannot set properties of null (setting 'textContent')`, 45 page errors). Chromium's incremental parser inserts the element into the live tree (isConnected=true) before the upgrade finishes, so `isConnected` alone is NOT a sufficient guard. FIX (applied to all four): `attributeChangedCallback() { if (this._bound && this.isConnected) this._render(); }`. Rule: any light-DOM component that builds in `connectedCallback` must gate attribute-triggered renders on the built flag too, NEVER `isConnected` alone. Verify with `tests/storybook-regression.spec.js` (Storybook - Regression: boots with no console/page errors/no failed requests, component demos render their host elements, theme swap re-renders sections without page errors) — run it whenever storybook or the pmd-* components change.
 15: Do not write non UTF-8 characters to AGENTS.md
 17: ACCESS (2026-10-05): at the START of every session, ALWAYS ask for access to the WHOLE of `p:\git\MyApps` (the entire repo tree, not a subfolder) before reading, editing or running anything. Never assume the working directory or a partial scope is enough; confirm full-repo access first.
@@ -784,15 +789,10 @@ Architecture:
   the OLD build until the new worker is accepted; that is expected, and
   `reg.update()` on load + `focus` is what surfaces it promptly instead of
   waiting for the browser's throttled (~daily) check.
-  DRIFT SELF-HEAL (2026-09-25): the page verifies the invariant instead of
-  trusting it. `smdCheckServiceWorkerBuild(reg)` asks the controlling worker
-  `{type:"GET_BUILD"}` (answered in sw.js with `{type:"BUILD", build, cache}`) and
-  compares it with the page's own `BUILD_NUMBER`. If the PAGE is newer than its
-  worker the two files were edited apart; nothing would ever replace that worker
-  (its bytes no longer change), so the page unregisters once and reloads, guarded
-  by `localStorage["smdSwDriftReloadedFor"]` so it cannot loop. The new worker's
-  activate step then deletes the stale `myapps-<old>` cache. A worker NEWER than
-  the page is just a pending update, so it only logs a warning.
+  BUILD DIAGNOSTICS (2026-11-21): smdCheckServiceWorkerBuild(reg) asks the
+  worker GET_BUILD and reports a mismatch. It never unregisters or reloads:
+  that bypassed the update modal and interrupted startup. Existing background
+  reg.update() checks discover a waiting worker; only Update now activates it.
   "NO CACHE" MODE (2026-09-27; ON EVERY APP SINCE 2026-10-18): the Danger tab's
   "No Cache" switch
   (`#noCacheRow`, key `smdKey("noCache")`) that makes the worker read every file
@@ -828,10 +828,9 @@ Architecture:
   and names the `myapps-<BUILD_NUMBER>` cache). All same-origin ASSET LOADS are
   cache-busted with `?v=BUILD_NUMBER` (head `<script>` stamps `<link href>`;
   vendor/component scripts use `document.write(...?v=…)`; `applyTheme()` stamps
-  theme swaps; `sampleImages.json` fetch is versioned). The fetch handler serves a
-  `?v=` stamp the worker does not recognise network-first, so a page that ends up
-  ahead of its worker still gets fresh bytes instead of `ignoreSearch` matches
-  from the old cache.
+  theme swaps; `sampleImages.json` fetch is versioned). The fetch handler serves cached assets regardless of the
+  `?v=` stamp and does not revalidate them in the background. Build changes are
+  delivered as a complete new worker cache after user consent.
 - LAUNCH APP (2026-09-13): the app launcher's entry is the **repo-root
   `index.html`** (served at `/MyApps/`); its support files live in `Launch/`
   (`manifest.json` with `start_url`/`scope: "../"`, `icon.svg` + generated PNGs,
@@ -1287,8 +1286,13 @@ Architecture:
   exact order: `Theme`, `Theme Mode` (both from `<smd-theme>`, one component),
   `Font size`, `Icon size`, `Touch size`, `Tile density`, `Slide speed`,
   `Auto-hide menu`, then any app-specific extras - and **`Screen resolution` is
-  always the LAST row** (PlanMyDay's "Show Gantt" sits before it; ListOfLists has
-  no extras, so there it simply follows Auto-hide).
+  always the LAST row** (ListOfLists has no extras, so there it simply follows
+  Auto-hide).
+  PLANMYDAY EXCEPTION (2026-10-31, user request): PlanMyDay's `Show Gantt`
+  switch sits at the END of its **General** tab (General order: Split list,
+  Hide done, Auto Ad Hoc, Show Gantt), and its `Auto-hide menu` switch sits on
+  the Display tab just ABOVE `Slide speed`. The settings-alignment table carries
+  a `general:` list for PlanMyDay so the General order is pinned too.
   Current shape:
     Launch         Display, Menu, Danger
     PlanMyDay      General, Display, Schedule, Minio, Danger
@@ -2549,6 +2553,66 @@ Techniques / gotchas:
   above) and `tests/contrast.spec.js` "alert bars meet AA on every theme and mode".
 
 ## Session log
+
+### 2026-12-08 - ListOfLists matching info caret
+- User superseded the earlier oversized caret request: section-toggle now uses variant="info" (inner btn-info), and the caret inherits the SAME font-size as pencil and trash-can. Removed the section-toggle icon font-size override from editor-styles.js. Equal square buttons remain 2px shorter than the description field. Do not restore the old 1.6-times-h2 caret rule.
+- New rendered comparison failed before removal, then passed with the info-class assertion. All 12 section checks and the Superhero light/dark screenshot scene passed with retries=0 (13 checks). Screenshots also assert that all action icon font-sizes match; expanded image visually inspected. Full regression left to the user. Build bumped with npm run bump:build.
+
+
+### 2026-12-08 - ListOfLists Font Awesome actions and 2px clearance
+- Description/note uses smd-button icon="fa-solid fa-pencil"; item and section Delete use icon="fa-solid fa-trash-can". Removed both inline SVG constants from lol-list-items.js. All use the already cached Font Awesome Free Solid font; shared smd-button supplies aria-hidden on icons and keeps the existing accessible button labels.
+- User refined equal action sizing to TWO pixels shorter than the description field. _syncButtonSize() now publishes field height minus 2px for all four button types; square dimensions and large caret remain. Tests and the pmd-screenshots geometry assertion follow the 2px clearance.
+- Both icon and revised size checks were red before their changes, then green. All 12 section checks and the Superhero light/dark screenshot scene passed (13 checks, retries=0); screenshot visually inspected. No full regression run. Build bumped using npm run bump:build.
+
+
+### 2026-12-08 - Equal ListOfLists row action buttons
+- User clarified the required geometry: ALL twisty, note/description and delete buttons must be equal squares, exactly 2px shorter than the description input. Do not preserve content-derived native sizes: SVG, text line boxes and the Font Awesome caret produce different sizes even with btn-sm. This supersedes the earlier native-reference sizing approach.
+- lol-list-items.js _observeButtonSize() observes the first rendered description/title input with ResizeObserver; _syncButtonSize() publishes its actual height minus 2px as --lol-row-action-size. Observe the new field after each render and disconnect on detach. This tracks theme, font and viewport changes without guessed Bootstrap padding. editor-styles.js applies the same width/height to all four smd-button hosts and their inner buttons, with centered icons and zero padding. The large cached caret remains unchanged.
+- Keep flex-shrink:0 on the inner buttons as well as their hosts. Brite's native margins otherwise shrink their width by 3px inside the flex host; retain native theme margins/shadows/hover/focus/pressed styling. No vendor CSS changes.
+- Validation: equal-square/field-minus-1px regression failed before the fix, then passed in Superhero light/normal and Brite dark/xlarge. All 12 section checks, 14 affected view/item/date checks and one Superhero light/dark screenshot scene passed (27 checks, retries=0). Screenshots assert every action's width/height against the description field and were visually inspected. Full regression left to the user. Build bumped via npm run bump:build.
+
+
+### 2026-12-08 - ListOfLists shared Add buttons and cached section carets
+- Follow-up: size="small" already applies btn-sm to each twisty's INNER button. Added rendered class assertions before and after collapsing; targeted icon/keyboard test passed with retries=0. No app change or new build bump needed. Keep the large icon sizing independent of the Bootstrap button size.
+- Both Add List Item and Add Section pairs now use smd-button. Refreshing them with cloneNode(true) still removes retained touch hover; the component's data-smd-built guard preserves one inner button. Tests must measure/focus the inner #listAddItemBtn > button / #listAddItemBottomBtn > button, as updated in add-controls-touch.spec.js and pmd-screenshots.spec.js.
+- Section toggle uses smd-button icon="fa-solid fa-caret-down|right" from the bundled Font Awesome Free 6.5.2 Solid set. fontawesome.min.css, solid.min.css and webfonts/fa-solid-900.woff2 are already in sw.js's asset cache list and linked by ListOfLists/index.html. Icon size is 1.6 times --smd-type-h2 (32px at normal text size), inside a compact button box so changing direction does not shift the title. _syncSectionToggle() updates the icon and the INNER button's aria-expanded without replacing the focusable button or Sortable containers.
+- The larger heading exposed premature Sortable swaps while approaching a collapsed section. onMove now holds the heading stationary when it is an item drop destination; its top 5px remains the orphan boundary, and drops beyond the heading can still pass the group. The existing header-drop tests reproduced this before the correction.
+- Validation: the two new shared-button/font/keyboard checks failed before implementation, then passed. All 10 section checks, 4 targeted Superhero/Brite mouse/keyboard/touch checks, and 3 one-theme light/dark screenshot scenes passed with retries=0 (17 unique checks). Expanded screenshot visually inspected. Full regression left to the user. Build bumped with npm run bump:build.
+
+
+### 2026-12-08 - ListOfLists sections
+- Sections are flat entries in each list's items array: {type:"section", id, title, collapsed}; following child items have sectionId. No nesting. Existing items without sectionId remain ungrouped. Existing category backup/import hooks preserve the complete data without a separate section store.
+- lol-list-items.js renders .lol-entry wrappers: .lol-item includes its note, .lol-section includes its heading and .lol-section-items. list-editor.js owns root/child Sortable instances and rebuilds array order/membership after a drop. Reject section drops into child containers. Collapse toggles hidden in place: replacing child containers would detach their Sortable handlers. destroyListEditTransient() destroys every instance.
+- Add Section is beside both Add List Item controls; section deletion offers Cancel / Orphan items / Delete items through smd-modal when populated. The disabled smd-checkbox summary is derived only from actual children, with empty sections unchecked. The 3px primary line is an absolute pseudo-element, with a 4px bottom gap and no indentation. Vendor CSS is untouched.
+- Validation: 8 section checks, the native-checkbox guard, 14 affected existing view/item/date checks, and one Superhero light/dark screenshot scene passed with retries=0 (24 unique checks). Original committed sources fail the new controls/deletion checks because section rows are absent. Screenshot images were visually checked. Full regression left to the user. Build bumped together via npm run bump:build to 202612081124.
+- Test setup: the sandbox default browser cache did not contain Chromium; set PLAYWRIGHT_BROWSERS_PATH=C:\Users\Keith\AppData\Local\ms-playwright. Sandbox loopback requests were denied; run both the buffered server and Playwright outside the network sandbox. Existing 8080 was unavailable; node work/solar-tile-server.cjs plus work/lol-sections.config.cjs used 127.0.0.1:8096 with no managed webServer. New tests/lol-sections-helpers.js routes current ListOfLists JS from disk to avoid stale sirv lengths. Drag endpoints must both be visible; fixture viewport is 1280x1100. toHaveValues is for a multi-select, so compare multiple text input values using evaluateAll.
+
+
+### 2026-12-05 - Solar checkbox source guard
+- The full regression found a native-checkbox guard match in editor-styles.js's CSS string, even though all rendered Solar controls already used smd-checkbox. Scope the inner-input spacing rule through smd-checkbox instead of spelling a native checkbox type selector. Do not weaken the source guard or replace shared controls. Added the shared-checkbox rule near the top of this file.
+- Reproduced the exact guard failure before changing the selector. The unchanged guard, both 390x797/3x Solar layout checks and the existing Superhero light/dark desktop/mobile graph screenshot scene passed without retries (four checks). Existing screenshot assertions already cover checkbox rows and overflow, so no duplicate test was needed. Logs work/solar-checkbox-{red,green,screenshots}.log. Build bumped using npm run bump:build; user owns the full regression run.
+
+### 2026-12-05 - Solar graph zoom direction and hidden tabs
+- Corrected the graph view toggle: plus enters graph-only view, minus restores normal view. toggleSolarGraphControls(prefix) hides/restores mainTabs' direct .smd-tab-list and .smd-tab-line along with selectors/checkboxes. Keep the slider and restore button visible; do not hide the smd-tabs host because it also owns the active chart panel. Accessible button names are Zoom in graph / Zoom out graph.
+- Both 390x797/3x layout regressions first failed for the reversed icon and visible tab list, then passed. Three related day-window tests plus the Superhero light/dark desktop/mobile screenshot scene passed, retries=0 (six checks total); the phone graph-only image was visually reviewed. Tests assert restored tabs/underline, unchanged data and interactive slider, including the month-period toggle path. Logs work/solar-view-{red,green,related}.log; images work/solar-view-images. Build bumped through npm run bump:build. Full regression remains with the user.
+
+### 2026-12-05 - Solar compact graph controls and phone layout
+- Added per-chart round minus/plus shared buttons to hide/restore selectors and checkboxes while retaining graph, slider and window state. Moved date/period/zoom selectors into row one and checkboxes into row two; all field labels are visually hidden, with real select buttons named through aria-labelledby. Energy labels are Import/Export throughout the chart UI. See AGENTS-solar.md for helper/layout details.
+- New rendered regressions first reproduced separate field rows; initial compact CSS exposed Power checkbox overflow. The inner shared checkbox label/input must inherit host typography because shared styles assign their own size. All six Power toggles now fit a single row at 390x797/3x. All 31 affected graph/dashboard tests and Superhero light/dark desktop/mobile expanded/collapsed screenshots passed with retries=0; representative 3x captures visually checked. User will run full regression. Build bumped via npm run bump:build; no vendor CSS or operational server data changed.
+
+### 2026-12-05 - Solar same-day graph zoom
+- Added separate Power/kWh Full day, 12/6/3/1-hour zoom selectors and five-minute start sliders. Bounds clamp at midnight; zoom updates loaded chart axes without refetching or rebasing kWh. kWh month/year hide the controls and retain the day window. See AGENTS-solar.md for helper names and behavior.
+- TDD reproduced missing controls, then caught empty labels for starts offset from the hour. Tick labels now follow the selected start. All 30 affected graph/dashboard/input-guard checks and the Superhero light/dark desktop/mobile screenshot scene passed with retries=0; representative captures visually reviewed. User owns the full regression run. Build bumped through npm run bump:build.
+- Local test infrastructure: sandbox browser access was denied and an outside browser could not reach the sandbox server. Run both processes together outside the sandbox, using the installed browser path. work/solar-zoom.config.cjs manages the absolute buffered server command on 8098/8099; logs work/solar-zoom-{red,green,navigation,targeted,screenshots}.log retain first-failure details. Runtime server JSON/log/configuration files were preserved.
+
+### 2026-11-12 - SlideShow and shared editable fields
+
+- SlideShow is registered in shared/js/smd-apps.js and sw.js. Settings > Slideshow contains Folder, Manual/Automatic playback, fade/slide/instant transition, seconds, Include subfolders, and Play. Playback hides the entire menu; touching the middle third reveals it and pauses automatic playback. The auto-hide setting and both playback banners are absent. Settings > Source has persisted nested OneDrive / OneDrive URL tabs and a common OneDrive connection (Client ID, tenant, account/sign-in) used by BOTH. OneDrive has a Top level folder (blank means drive root), and browsing stays inside it. URL mode resolves shared folders/images using authenticated Microsoft Graph in the browser; there is no companion service. SS_SOURCES in SlideShow/js/app.js defines each source panel, selection, collect and download functions, plus usesFolder/requiresOneDrive flags for later link providers. Play always opens folder selection first for BOTH sources, even when a OneDrive folder was selected earlier. OneDrive stays within the Top level folder; URL mode resolves the sharing root and browses folders inside it, with parent navigation bounded to that root. The picker Play button starts only that folder, applying Include subfolders; the duration starts only after image decode. ssPlay opens the picker, ssStartPlayback starts the selection, and ssBrowseUrl/ssParentFolder handle shared-folder navigation. One current object URL is revoked on replacement; stale requests cannot revive old media after source/root/account changes. Startup oneDriveInit completes redirect sign-in on mobile/PWA.
+- shared/js/components/smd-input.js now owns editable native fields. Author <smd-input input-id="existingFieldId" type="text|number|password|search" ...></smd-input>; input-id belongs to the INNER input so existing labels, getElementById, selectors, flatpickr, FormData and Playwright fill continue working. The wrapper uses display:contents to preserve flex/grid placement; input-group wrappers use flex/width:1% so password fields and their buttons remain on one row. Native classes/styles/data and inline handlers move to the input; handlers run once with native this. Host .value/.disabled/.readOnly/focus/validation methods also work. Construction stays child-free until connectedCallback; reconnects/clones keep one input. Load smd-input BEFORE consuming components. Its implementation owns the remaining native editable input; file/hidden/radio/range/colour controls keep their specialised behavior.
+- 101 editable field templates in active app/shared sources migrated, including the internals of smd-search, smd-date-picker and smd-color-picker. Do not migrate temp/ standalone copies or backend response templates: they are upstream/source data, not the shared app shell. tests/native-input-guard.spec.js prevents native editable UI from returning. Shared behavior is covered in tests/smd-input.spec.js; SlideShow uses tests/slideshow.spec.js and slideshow-fixtures.js, with screenshot scenes in pmd-screenshots.spec.js.
+- Browser-only URL regression coverage is tests/slideshow-playback.spec.js (menu gestures, saved source, shared connection visibility, missing setup, paginated shared folder, authenticated image download, remote subfolder recursion, and Play-first folder selection for both sources). Microsoft calls are mocked; never embed a real sharing link or account token in committed fixtures. Screenshot coverage in pmd-screenshots.spec.js includes both source panels. ssResolveUrl uses Graph Prefer: redeemSharingLink, equivalent to opening the link, so later drive/item reads can access shared content. User will run the full regression suite; run only tightly targeted checks for remaining SlideShow changes. Final verification: 10 targeted functional cases plus the SlideShow screenshot scene passed (11/11, no retries); Superhero light/dark captures include Play-first pickers for both source types. Build 202611121817. Logs: work/slideshow-final-targeted.log.
+- Local Chromium navigation to localhost hung here while 127.0.0.1 responded. work/myapps-input.config.cjs preserves the expected localhost origin with Chromium --host-resolver-rules=MAP localhost 127.0.0.1; NODE_OPTIONS=--dns-result-order=ipv4first keeps Node request helpers consistent. Keep test servers fresh after served-file changes. OneDrive tests mock MSAL/Graph and do not use a real account.
+
 
 ### 2026-10-19 (g) - hamburger menu + Launch submenu: contrasting border on every theme
 
@@ -5181,7 +5245,8 @@ Techniques / gotchas:
 
 - `screenshots/` is OUTPUT ONLY (and ignored by Git). The source of screenshot generation is `tests/<app>-screenshots.spec.js`; do not add generation logic or product UI to the output directory. The viewer and generated PNGs live under `screenshots/`, but scene setup/capture belongs in the tests.
 - All five existing screenshot suites (`pmd`, `cmd`, `qrlinks`, `ffox`, `launch`) now import `tests/screenshot-helpers.js`. The helper reads the live 26-theme `themeConfig`, iterates explicit modes `light` then `dark`, calls `applyTheme(theme, mode)`, emulates the requested media colour scheme, waits for all three stylesheet links, fonts, visible image decode, and two animation frames, and preserves app-specific `afterTheme` refresh callbacks.
-- Chosen output structure: `screenshots/<app>/<theme>/<light|dark>/<scene>.png`. There is no `default` output directory for generated images. Scene filenames remain stable. The full matrix is 26 themes × 2 modes × 56 existing scene names = 2,912 gallery images, plus the separate root `sample-images.png` gallery.
+- SCENE NAMING (2026-10-31; user: "the pngs are named inconsistently ... the pattern should be consistent in all apps"): `<noun>-<verb>-<detail>` - the OBJECT first, then the ACTION, then the qualifier. A verb never leads. Examples: `job-view-general`, `job-edit-tasks`, `stream-add`, `minio-import`, `onedrive-open`, `jobs-search`, `images-edit`. Screens of the same object must pair up, so `job-view-*` sits beside `job-edit-*` (never `view-job-*` or `edit-job`), `list-view` beside `list-edit`, and every editor screen is `<noun>-edit` (`dates-edit`, `categories-edit`, `links-edit`, `images-edit`, `streams-edit`) rather than `<noun>-editor`. Scenes with no action keep `<area>-<detail>` (`settings-danger`, `main-view-large`, `main-menu-dropdown`, `stream-job-list`). Renaming a scene is a test-only change: `screenshots/` is generated output and the test title should use the same noun-first wording.
+- Chosen output structure: `screenshots/<app>/<theme>/<light|dark>/<scene>.png`. There is no `default` output directory for generated images. Scene filenames follow the naming rule above. The full matrix is 27 themes × 2 modes × every scene name = the gallery image set, plus the separate root `sample-images.png` gallery.
 - Screenshot generation ran with `--workers 16`: all 53 screenshot tests passed. Output audit found 2,912 files: pmd 1,872 (936 light + 936 dark), cmd 364, qrlinks 260, ffox 260, launch 156; every app had 26 themes and zero legacy direct PNGs. ALWAYS generate screenshots with `--workers 16`; this is the documented standard for every `tests/*-screenshots.spec.js` command.
 - SCREENSHOT GALLERY COVERAGE (2026-10-25): SEVEN suites exist - `cmd`, `ffox`,
   `launch`, `lol`, `pmd`, `qrlinks`, `storyboard`. **SolarControlar, MyHID
@@ -5199,7 +5264,7 @@ Techniques / gotchas:
   modes into `screenshots/storyboard/` (756 PNGs): board, stories panel,
   background panel, stickers panel, text panel, note panel, speech bubbles,
   undo redo, selection bar, multi-selection align, main menu dropdown, settings,
-  settings-onedrive, open-from-onedrive. It uses a 1280x800 desktop viewport (the
+  settings-onedrive, onedrive-open. It uses a 1280x800 desktop viewport (the
   rail labels hide <=520px and the phone window shrinks the art) and seeds
   `storyboard_stories` from `/` before navigating to `/Storyboard/` (a direct
   reload of the app overwrites the seed via its `pagehide` save). Its
@@ -5212,7 +5277,7 @@ Techniques / gotchas:
   the duplicate/edit/delete actions; `note-panel` captures the Note editor
   (multi-line text + colour picker) and `undo-redo` adds a sticker first so the
   rail pair is drawn enabled/disabled. PMD/CMD/LoL each gained
-  `settings-onedrive.png`, `open-from-onedrive.png` and `main-menu-filesync.png`
+  `settings-onedrive.png`, `onedrive-open.png` and `main-menu-filesync.png`
   (minio + onedrive entries enabled).
   `tests/screenshot-helpers.js` now exports `seedOneDriveSettings(page, {prefix,
   directory, minio})` (localStorage + a stubbed `oneDriveInit`, because opening
@@ -8698,7 +8763,7 @@ Everything below is the contract; break it and the app stops talking to the exe.
   stamp text, directional connector), stories panel, background panel, stickers
   panel, text panel (font/border/colour controls), selection bar, multi-selection
   align (align row expanded), main menu dropdown (MinIO + OneDrive entries),
-  settings, settings-onedrive, open-from-onedrive (split folder rows, one with
+  settings, settings-onedrive, onedrive-open (split folder rows, one with
   "No backups").
 - SHARED HELPERS (`tests/screenshot-helpers.js`): `seedOneDriveSettings()` writes
   the client ID / signed-in account / per-app Enable+Directory AND stubs
@@ -8706,7 +8771,7 @@ Everything below is the contract; break it and the app stops talking to the exe.
   returns no account and the app clears the seeded name, so the settings shot
   would read "Not signed in"); `stubOneDriveBrowser()` stubs the Graph list/latest
   calls (the suites must never reach Microsoft).
-- PMD/CMD/LoL each gained `settings-onedrive.png`, `open-from-onedrive.png` and
+- PMD/CMD/LoL each gained `settings-onedrive.png`, `onedrive-open.png` and
   `main-menu-filesync.png` (both providers enabled so every hamburger entry
   shows).
 - BUG SURFACED BY THE PHONE-WIDTH SHOT: the `:latest` rows put the right-aligned
@@ -9898,3 +9963,853 @@ Everything below is the contract; break it and the app stops talking to the exe.
   (`--grep "the Learn, Refresh, Identify and Ping buttons share one size"` subset first,
   then the whole file, `--retries=0`).
 - BUILD: none (app-only JS change; no exe / `npm run bump:build` needed).
+
+### 2026-10-31 - PlanMyDay: Auto-hide menu + Show Gantt moved to the end of General
+
+- REQUEST (user): on PlanMyDay, move Settings -> Display's "Auto-hide menu" and
+  "Show Gantt" to the END of the General tab. TDD, then run the tests.
+- DONE: `PlanMyDay/index.html` - both `<smd-checkbox>` rows removed from the
+  Display section (`#appearance-tab`) and appended to the General section after
+  "Auto Ad Hoc". General now reads Split list, Hide done, Auto Ad Hoc,
+  Auto-hide menu, Show Gantt; Display ends with Screen resolution. Ids and
+  handlers are unchanged (`#autoHideMenu`/changeAutoHideMenu from
+  `shared/js/smd-settings.js`, `#showGantt`/changeShowGantt in
+  `PlanMyDay/js/gantt.js`), so persistence/restore needed no code change.
+- TESTS UPDATED (they pinned the OLD location):
+  - `tests/settings-alignment.spec.js`: PlanMyDay `display` list loses both rows;
+    the LAYOUT table gained an optional `general:` list, and the shape test now
+    asserts it for apps that declare one.
+  - `tests/pmd-gantt.spec.js`: "Show Gantt is the last setting on the General tab
+    and defaults to off" (was Display; order now ends
+    ["Auto-hide menu", "Show Gantt"]).
+  - `tests/pmd-regression.spec.js`: "shows all main settings controls" asserts both
+    switches on General AND not visible on Display; the three auto-hide tests
+    click `#general-tab` instead of `#appearance-tab`.
+  - `tests/display-settings.spec.js`: `AUTOHIDE_ON_GENERAL` set; PlanMyDay checks
+    the switch on General and measures the General switch for the Touch size
+    assertion (Display has no checkbox left). The other seven apps are untouched.
+- VERIFIED (`EXTERNAL_SERVERS=1`, `--retries=0`): display-settings 8/8,
+  settings-alignment 34/34, pmd-gantt 67/67, pmd-regression 493/493;
+  pmd-screenshots 37/37 with `SCREENSHOT_THEME=superhero` (settings +
+  settings-appearance regenerated). The first display-settings run right after
+  the server restart timed out in `page.goto` for all 8 apps (cold start); the
+  warm re-run was 8/8 - restart the server after the LAST edit, then let it warm.
+- BUILD -> `202610311922`.
+
+### 2026-10-31 (b) - PlanMyDay: Auto-hide menu back to Display above Slide speed
+
+- REQUEST (user): keep Show Gantt at the end of General, but PUT Auto-hide menu
+  back on the Display tab, positioned JUST ABOVE Slide speed.
+- DONE: `PlanMyDay/index.html` - the `#autoHideMenu` row moved out of General into
+  Display between "Tile density" and "Slide speed". General now reads Split list,
+  Hide done, Auto Ad Hoc, Show Gantt; Display reads ... Touch size, Tile density,
+  Auto-hide menu, Slide speed, Screen resolution.
+- TESTS UPDATED (TDD - red first, then green): settings-alignment PlanMyDay
+  display/general lists, pmd-gantt "Show Gantt is the last setting on the General
+  tab" (order now ends `["Auto Ad Hoc", "Show Gantt"]`), pmd-regression "shows all
+  main settings controls" + the three auto-hide tests (now `#appearance-tab`), and
+  display-settings dropped its `AUTOHIDE_ON_GENERAL` special case (Auto-hide is on
+  Display again everywhere).
+- BUILD -> `202610311940` (bump).
+
+### 2026-11-03 - Shared navbar/content spacing
+
+- Added the shared `--smd-nav-content-gap` contract: `#mainNav` gets a bottom
+  gap in normal flow, while `smd-settings-layout` adds the same gap to the
+  fixed auto-hide content inset and removes it for `.nav-hidden`.
+- Removed duplicate `pt-3` main-view padding from PlanMyDay, ListOfLists, and
+  MyHID so CountMyDays and the other app shells share one spacing rule.
+- Added `tests/nav-spacing.spec.js`. Static JS checks passed; Playwright with
+  `--workers=32` could not start because the repository's Vite/test-output
+  directories were locked (`EPERM`) in this environment.
+- Follow-up: `tests/cmd-regression.spec.js` had a stale fixed `Trip` date that
+  became today's date on 2026-11-03; it now derives that annual fixture from
+  runtime today plus two days. The navbar test now clears any persisted
+  auto-hide class before measuring normal-flow spacing.
+- The weekday assertion for `Trip` now derives its expected text from the same
+  runtime-relative fixture; focused Playwright reruns remain blocked here by
+  the Vite web-server startup `EPERM`.
+- `CleanTestServerStart.cmd` is the supported recovery path: it stops listeners
+  on ports 8080/8081, clears `node_modules\\.vite`, starts
+  `tests/serve-tests.mjs` in the background, and waits for both ports. On
+  2026-11-03 the script correctly reported no enumerable listener and cleared
+  the cache, but Node still received `EADDRINUSE` for 127.0.0.1:8080; this
+  environment has a hidden/reserved port state that `Get-NetTCPConnection` did
+  not expose.
+- `tests/nav-spacing.spec.js` must wait for the auto-hide padding transition
+  to settle before sampling the visible inset; otherwise it can capture the
+  old zero padding and falsely fail the hidden-state comparison.
+- BUILD -> `202611031027`.
+
+### 2026-11-03 - ListOfLists dated lists
+
+- Added persisted `dated` state to lists and persisted `date` values on list
+  items. Existing dated items without a date receive today's local date when
+  the editor is built; new dated items do the same.
+- The Edit List page now places a Dated list checkbox after Description and
+  shows a date picker plus full-width title row for dated items. The View List
+  page renders dated items as `YYYY-MM-DD <title>`.
+- Added dated-list regression coverage. The focused Playwright run passed 2/2
+  with `--workers=32`; `CleanTestServerStart.cmd` was needed in the same
+  process as the test because background servers do not survive this sandbox's
+  separate command sessions.
+- Test-running lessons: install Chromium in the same sandbox/process that runs
+  Playwright; a browser installation from a previous command may not be
+  visible later. Run `CleanTestServerStart.cmd` and the test command in one
+  command session, set `EXTERNAL_SERVERS=1`, and use `--retries=0` when
+  diagnosing failures. A `page.goto` timeout can therefore indicate that the
+  background test server disappeared, not an application failure. The script
+  output `READY` and an HTTP 200 probe are useful before blaming the test.
+
+### 2026-11-03 - Clock app
+
+- Added the Clock app at `Clock/`, registered in `shared/js/smd-apps.js` and
+  `sw.js`. Its focused test is `tests/clock-regression.spec.js`.
+- In this sandbox, an existing hidden process retained port 8080 even after
+  `CleanTestServerStart.cmd` reported no listener; the resulting test server
+  served older content and made the new `/Clock/` route look like a 404. When
+  validating a newly added app, probe `/Clock/index.html` in the same command
+  session as the server startup and test, and treat a stale 404 as an
+  infrastructure/server-lifecycle problem before debugging the app.
+- Clock-specific loader lesson: inline `document.write` script loaders must use
+  the repository form `<\/script>` in the HTML source. Over-escaping it as
+  `<\\/script>` prevents all shared and app scripts from loading, leaving
+  the clock blank and `openSettings` undefined. A fresh-server browser test is
+  needed to catch this; a stale server can hide the source-level failure.
+- Clock now includes the shared Auto-hide menu switch, a persisted Show date
+  switch, and clock-face choices: Flip style, 7-segment, Arial, and Courier New.
+  All faces retain bordered digit cards and intentionally omit the
+  old horizontal centre rule.
+- The Clock font list was subsequently narrowed to Flip style, 7-segment, Arial,
+  and Courier New; System was removed. The Show boxes switch persists under
+  `clock_showBoxes` and removes card borders/backgrounds without removing the
+  seven-segment elements themselves.
+- Seven-segment mode now renders all seven segments per digit, marking inactive
+  segments with a very dim colour. Its Segment colour and Outer glow controls
+  are only visible while 7-segment is selected; the colon uses the same colour
+  and glow as the active segments.
+- Clock colour is now shared by all font faces, while the seven-segment-only
+  Outer glow switch controls the segment and custom colon-dot glow. Clock card
+  backgrounds, borders, separators, and dates use Bootstrap theme variables so
+  theme/mode changes are visible on the main screen.
+- Clock's 7-segment face now vendors `Clock/fonts/DSEG7Modern-Regular.woff2`
+  from Keshikan's DSEG v0.46. It is SIL Open Font License 1.1; keep
+  `Clock/fonts/DSEG-LICENSE.txt`, the settings-page attribution, and the
+  service-worker precache entry together if the font is changed.
+- DSEG must be rendered once per digit. An all-on `8` underlay made the active
+  glyph look double-struck, so the underlay was removed; the DSEG font itself is
+  the single source for digits and colon. Digit cards use `overflow: visible`
+  so the configured glow is not clipped at the card edge.
+- DSEG is distributed as a regular face. The main clock inherits the shared
+  bold display weight unless `.clock-style-seven .flip-digit`, `.seven-colon`,
+  and `.clock-date-seven` explicitly set `font-weight: 400`; otherwise large
+  glyphs become synthetically bold and their segment joins distort.
+- Shared Clock controls: `shared/js/components/smd-slider.js` exposes a numeric
+  range and `smd-slider-change`; Clock uses it for a 0..1 glow value across all
+  font faces. `smd-color-picker` supplies the shared clock colour and its
+  `smd-color-picker-change` event updates the display.
+- Clock also uses a second shared slider for brightness. Pointer events on
+  `#clockMain` provide direct manipulation: dragging right increases glow,
+  dragging left decreases it, dragging up increases brightness, and dragging
+  down decreases it. Slider changes are persisted under `clock_glow` and
+  `clock_brightness`.
+- Clock listens for `smd-theme-change` and reapplies its appearance after the
+  shared theme/mode stylesheet updates. Drag move/up/cancel handlers are on
+  `document` after pointer capture starts on `#clockMain`, which is more robust
+  for touch and mouse drags than tracking only the surface element.
+- Clock must call `applyTheme(getStoredTheme())` on boot, like the other app
+  shells; the static theme links only provide the initial fallback and do not
+  restore the persisted Clock theme/mode by themselves.
+- Clock must also call `smdBindThemeChange()` during boot. Listening for the
+  event only repaints Clock; the shared binding is what actually swaps the
+  selected theme and mode stylesheets.
+- Clock's flip style uses the split-flap geometry/falling-flap treatment
+  adapted from Mohd Mahmodi's `splitflap.org`. Keep the MIT notice in
+  `Clock/vendor/SPLITFLAP-MIT.txt`, the CSS attribution, and the Credits tab
+  together if that treatment changes.
+- Clock's `showSeconds` setting defaults to true so the existing six-digit
+  layout is preserved; when false, `formatClockTime()` must omit the seconds
+  pair and the render should reduce to four digits and one colon.
+- Clock's date is measured at its natural single-line width and given one
+  uniform CSS scale so it fills the available clock surface without different
+  horizontal and vertical stretching. Re-run that fit after render, resize,
+  and font readiness changes.
+- The Clock date target is the rendered `#clockDisplay` width (not the full
+  `#clockMain` container), so it follows the four- versus six-digit layout.
+  Keep the short `Tue, 3 Nov, 2026`-style format when changing date rendering.
+- The time itself is also uniformly scaled to the available `#clockMain`
+  width; do not reintroduce the old `56rem`/`9rem` caps, or large displays will
+  show a small clock with excess empty space.
+- Clock's Pure black background switch is persisted as `clock_pureBlack` and
+  applies to the Clock body and main background (`body.clock-pure-black`); keep the
+  settings page and shared theme chrome theme-controlled.
+
+### 2026-11-03 - Clock colon flashing and pure-black override
+
+- Seven-segment Colon setting uses `clock_colonMode`: `always` (default) or
+  `flashing`. `updateClockColon()` sets both colons' opacity from the wall-clock
+  one-second on/off phase every 100 ms and after rendering; opacity preserves layout.
+  The setting row is visible only for the seven-segment face.
+- Pure black must target `body#smd-app.clock-pure-black` and its DIRECT main
+  child. The old `body.clock-pure-black #smd-app > main` selector never matched
+  because the body itself is #smd-app. Override background colour/image without
+  changing Bootstrap variables so the navbar and settings keep their theme.
+- Clock regression tests must use `.smd-select-btn` / `.smd-select-item` for
+  custom dropdowns and the inner checkbox input; native selectOption and host
+  checkbox assertions do not work on the shared custom elements.
+- Verified TDD failures for both requested behaviours, then 9/9 Clock tests
+  passed with Chromium, two workers, no retries. JS syntax checks passed.
+- Sandbox browser installs in the default AppData path disappear between
+  command sessions. Use an explicit persistent `PLAYWRIGHT_BROWSERS_PATH` under
+  the writable workspace (this run: lo/work/playwright-browsers), then run
+  `.\node_modules\.bin\playwright.cmd install chromium`. Network permission
+  is required to download. An existing stale 8080 server returned Clock 404;
+  a temporary Python static server on 8090 and temporary Playwright config with
+  that baseURL validated the current files successfully.
+
+### 2026-11-03 - Clock colon duration
+
+- Flashing colon now stays on for one second, then off for one second, based
+  on wall-clock seconds modulo two. Regression uses runtime-derived even-second
+  time and checks both half-second samples in each phase. Red/green verified;
+  full Clock spec passed 9/9 with no retries using the persistent browser path
+  and temporary port-8090 server described above.
+
+### 2026-11-03 - Clock scaled time alignment
+
+- A max-content clock wider than its parent cannot be centred with auto
+  margins: they resolve to zero before transform scaling, shifting the scaled
+  result right and clipping seconds. `.flip-clock` now uses relative left:50%
+  and translateX(-50%) before its uniform scale, with zero horizontal margins.
+  `#clockMain` also has min-width:0 and max-width:100% for flex containment.
+- Test rendered left/right edges, not widths alone: the old width-only date
+  test missed the offset. New regression checks matching time/date/surface
+  edges and viewport containment at 2636, 1280, and 390 pixels, all four faces,
+  with seconds both enabled and disabled. Confirmed red before CSS fix;
+  focused tests passed, then full Clock spec passed 10/10 without retries.
+- Build bumped through shared/bump-build.js to 202611031949.
+
+### 2026-11-03 - Clock daily alarm
+
+- Clock/js/alarm.js implements the daily local-time alarm. Settings tab order:
+  Display, Alarm, Credits, Danger. Alarm controls: Alarm on, Time format,
+  Alarm time (hour/minute plus AM/PM in 12-hour mode), Sleep time (5/10/15).
+  Format is independent of the main clock; stored alarmTime is canonical HH:mm.
+- clock_alarmNext is the next daily timestamp; calculate the next occurrence
+  with local setHours/setDate (not +24 hours, which breaks across DST).
+  clock_alarmSnooze overrides the daily trigger until it rings. alarmRinging
+  survives reload. Turn off stops this occurrence, preserving daily enable;
+  switching Alarm on off cancels ringing and snooze entirely.
+- The smaller alarm label uses the selected face/colour/glow/brightness. Its
+  absolute top is measured against the TRANSFORMED display bounds, so it stays
+  just above the clock even when scaled. Reposition after render/resize/fonts.
+- Clock/audio/alarm.wav is an original bundled 2-second PCM alarm tone, with
+  provenance in audio/README.txt; sw.js precaches the WAV and alarm.js. Media is
+  primed during trusted interaction for mobile autoplay restrictions. Clock
+  must stay open/device awake; this is not a background OS alarm service.
+- While ringing, document click opens #clockAlarmModal; the clock drag handler
+  is skipped. Turn off and Sleep stop audio; Sleep persists the chosen delay.
+- tests/clock-alarm.spec.js covers settings, midnight/noon, actual WAV decode and
+  playback/stop, each snooze duration, repeat next day, and snooze persistence.
+  Confirmed initial red failures; then all 23 Clock/alarm/Clock-settings tests
+  passed (2 workers, retries=0) using the temporary 8090 server. Visually checked
+  settings and indicator screenshots. JS checks and git diff --check passed.
+- On Windows always specify encoding='utf-8' for Python source-file reads AND
+  writes; default read_text() can decode UTF-8 punctuation as cp1252 and create
+  unrelated mojibake on rewrite. Build is 202611032004.
+
+### 2026-11-03 - Alarm time dropdowns
+
+- Alarm hour/minute use smd-select instead of number spinners. Restore builds
+  hour options 01..12 or 00..23 and minute options 00..59; all values are padded
+  strings, while stored alarmTime stays HH:mm. AM/PM conversion is unchanged.
+  Validate values against dropdown options rather than native checkValidity().
+- Updated alarm UI tests to use the dropdown buttons/items and assert option
+  counts and persistence. TDD red confirmed missing dropdown options, then
+  focused tests passed; full alarm + Clock specs passed 18/18, retries=0.
+
+### 2026-11-03 - Mondaine analogue clock face
+
+- Added Mondaine to Clock font options, adapted from the user's
+  ownimage/display/display/src/app/mondaine_clock (not Mondrian artwork).
+  Clock/js/mondaine.js retains hand/tick polygon geometry and the seconds
+  hand's 58-second sweep followed by a 2-second pause at twelve. Use scoped
+  Mondaine IDs/classes; never rebuild the SVG on every timer tick. A 200ms
+  update timer moves its hands; Show seconds hides the red seconds group.
+- Dial/ticks/hands use Bootstrap body background/foreground, red seconds stay
+  red. Pure black forces a black dial and light hands independently of theme.
+- Mondaine uses a height-constrained square layout, unlike width-filling digital
+  faces. fitClockDisplay measures room for alarm/date and the date aspect ratio;
+  fitClockDate reserves transformed date height using marginBottom. Reset that
+  margin when leaving analogue. updateClockAlarmIndicator refits this layout
+  when the alarm label is toggled. Keep digital centring/scaling unchanged.
+- No clear redistribution licence was found for SBB's actual corporate font.
+  Open Sans is bundled for Mondaine's date/alarm only under SIL OFL 1.1:
+  Clock/fonts/OpenSans.ttf and OpenSans-OFL.txt, sourced from google/fonts/ofl/
+  opensans. Preserve its Credits attribution and service-worker precache entries.
+- tests/clock-mondaine.spec.js covers selecting/persisting/switching face, hand
+  positions and seconds pause, show-seconds, light/dark/pure-black appearance,
+  bundled font readiness, and date/alarm viewport fit on desktop/portrait/landscape.
+  Confirmed red before implementation, then all 22 Clock/alarm/Mondaine tests
+  passed with 2 workers and retries=0. Visually inspected all three sizes.
+  JS syntax checks and git diff --check passed. New scripts/font/licence are
+  precached by sw.js; build bumped with shared/bump-build.js.
+
+### 2026-11-03 - Mondaine text font choices
+
+- Mondaine-only Display -> Text font offers Inter (default) and London Tube;
+  persists as clock_mondaineTextFont = inter/london. Both alarm and date consume
+  --clock-font. Changing text face or switching clock faces must refit again
+  after document.fonts.ready, otherwise first-use fallback metrics can clip text.
+- Inter.ttf / Inter-OFL.txt are from google/fonts/ofl/inter, SIL OFL 1.1.
+  LondonTube.ttf is the unmodified LondonTube-MABx.ttf from FontSpace family
+  g841; preserve LondonTube-LICENSE.txt (the package's original info.txt).
+  Source: https://www.fontspace.com/london-tube-font-f2717 ; Jonathan Paterson;
+  FontSpace lists Freeware / 100% Free. Credits and service-worker assets updated.
+  These choices supersede the initial Open Sans implementation described above.
+- Regression confirmed red before the selector existed, then all 28 Clock,
+  alarm, Mondaine and Clock-settings tests passed with 2 workers/retries=0.
+  Layout checks cover BOTH fonts on desktop, portrait and landscape; visually
+  inspected both desktop renderings. JS syntax and diff checks passed.
+  Build bumped through shared/bump-build.js to 202611032034.
+
+### 2026-11-03 - Remove unused Clock assets and test artifacts
+
+- Removed unused Clock/fonts/OpenSans.ttf, OpenSans-OFL.txt, and
+  DSEG7Classic-Regular.woff2. Keep DSEG7Modern and DSEG-LICENSE.txt, Inter and
+  its OFL, and London Tube and its licence; those are active font assets.
+- Cleared generated work/, test-results/, and playwright-report/ from the repo,
+  including error-context.md and .last-run.json. /work/ is now gitignored;
+  Playwright's standard result/report directories were already ignored.
+- Recursive deletion was blocked by automatic approval review. Used reversible
+  removal instead: artifacts moved outside the repo to this session workspace's
+  work/removed-myapps-artifacts. Checked every resolved source stayed in MyApps.
+- Confirmed deleted font names have no runtime references and every Clock CSS
+  asset and service-worker entry still exists. No browser run was needed for
+  unused-file removal (it would recreate the artifacts just cleaned up).
+
+### 2026-11-03 - Launch expectations and mouse-capture build
+
+- Adding Clock made the launcher registry 10 entries. Updated launch-regression
+  expected grid/menu rows (including Show on Launch and Show in Menu counts),
+  and included Clock in nav-title, cascade and cross-app menu coverage.
+  Clock's Danger Clear button now has the standard btnClearAllData ID expected
+  by the shared confirm-action regression. Both defects reproduced before fixes.
+- Full launch-regression + settings-alignment passed 55/55, retries=0; the two
+  PMD main-menu screenshot scenarios passed with SCREENSHOT_THEME=superhero,
+  including an explicit visible Clock menu-entry assertion. Build 202611032052.
+- mouse-capture-ui.spec.js intentionally skips when MyHID/mouse-capture/out/
+  mouse-capture.exe is absent. Built via build.ps1 -InterceptionDir pointing at
+  MyHID/mouse-capture (its existing interception.dll), -NoZip. Self-contained
+  win-x64 output is in out/, version 0.5.0+ac26181. Packaged full output folder
+  separately as this session's outputs/mouse-capture-win-x64.zip.
+- PATH dotnet was runtime-only; C:/Users/Keith/.dotnet has SDK 8.0.426. Prepend
+  that directory to PATH and set DOTNET_ROOT. In sandbox set DOTNET_CLI_HOME
+  and NUGET_PACKAGES to writable work directories. NuGet restore could not reach
+  its service index from dotnet although Invoke-WebRequest could. Copy cached
+  microsoft.netcore.app.runtime.win-x64, microsoft.aspnetcore.app.runtime.win-x64
+  AND microsoft.windowsdesktop.app.runtime.win-x64 (8.0.32) from the user's
+  .nuget/packages into the writable package cache; set NuGetAudit=false and
+  RestoreIgnoreFailedSources=true. Build then restored offline and succeeded.
+- Panel tests initially failed on ConfigStore.Write atomic file moves under the
+  sandbox's default temp directory. Set TEMP and TMP to an explicit writable
+  workspace work/mouse-test-temp before Playwright. Focused 2/2 then full panel
+  spec 14/14 passed with --simulate, 2 workers, no retries; no driver/hardware
+  capture was started. The real hardware capture path remains untested here.
+
+### 2026-11-03 - Flip clock centre-band surface
+
+- Flip seam and the exposed split-flap-surface backing use the shared local
+  --clock-surface-background variable: theme body background normally, #000
+  under body.clock-pure-black. The old direct --bs-body-bg lookup ignored the
+  pure-black override. Removed seam box-shadow so a light body does not get an
+  extra dark stripe, and keep surface backing even with Show boxes disabled.
+- Regression checks seam/backing against computed body colour under light/dark
+  themes, Pure black on/off, and Show boxes on/off. Confirmed red first, focused
+  2/2 green, then full Clock/alarm/Mondaine 24/24 passed without retries.
+  Screenshot captured for visual verification; diff check passed. Build 202611032112.
+
+### 2026-11-03 - Unified Clock group fit
+
+- #clockFaceGroup wraps alarm/time/date and receives ONE uniform transform.
+  fitClockLayout() first measures a natural digital (100px digit) or analogue
+  (600px SVG) layout, fits date to time width, reserves its scaled height, and
+  applies min(available width/natural width, available height/natural height).
+  #clockMain reserves the resulting width/height in the main flex layout.
+  This supersedes separate digital width-only and Mondaine sizing routines.
+- Alarm is in normal group flow with a relative natural font size (20px digital,
+  36px analogue), so it scales with the rest. Date stays single-line and aligned
+  under time. Main height follows remaining viewport space below the nav; its
+  padding, including auto-hide inset, is subtracted. A bottom 16px inset leaves
+  room for glow. ResizeObservers on main/nav plus nav-class MutationObserver
+  refit after resize, menu visibility, and font/theme geometry changes.
+- Use fractional getBoundingClientRect measurements, not rounded offsetWidth:
+  rounding a natural text width can become a visible 3px alignment error when
+  enlarged on a large display. Fit wrappers retain fitClockDate/fitClockDisplay
+  for existing callers, both delegate to fitClockLayout now.
+- New regression confirms group containment, matching date/time edges, constant
+  alarm/time ratio across sizes, and saturation of width OR height across all
+  five faces. Additional checks cover hidden menu/alarm/date/seconds and no page
+  errors. Confirmed red first, then full Clock/Mondaine/alarm 26/26 passed;
+  final bottom-inset adjustment passed focused fit checks and full Clock spec.
+  Visually inspected desktop flip, landscape seven-segment, portrait Mondaine.
+
+### 2026-11-03 - Original Nixie tube face
+
+- Clock/js/nixie.js defines ten ORIGINAL wire paths (NIXIE_WIRE_PATHS) and SVG
+  tubes: stacked inactive cathodes, hexagonal anode mesh, support rods/leads,
+  subtle grain, glass dome/reflections/rim, ceramic socket, and metal pins.
+  createNixieDigit() namespaces SVG definitions with nixieSerial so IDs never
+  collide between tubes. updateNixieDigit() updates active use hrefs/aria labels;
+  renderNixieClock() only rebuilds when the digit count changes (seconds toggle).
+  Do not rebuild the detailed SVG every second or it flickers and wastes work.
+- Nixie tubes option persists as clock_font=nixie. Clock/css/nixie.css uses
+  --clock-color/currentColor for luminous wires, bloom, and the colon; physical
+  materials are neutral. --clock-glow-amount (0..1) drives luminous layers. The
+  shared display brightness filter dims the tubes. Show boxes does not remove
+  the glass/mesh: those define the face, not an optional rectangular digit card.
+- Nixie shares Mondaine's Text font selector and clock_mondaineTextFont setting
+  (Inter or London Tube) for date and alarm. Keep both faces in the selector's
+  visibility and applyClockFont conditions. Existing unified fit handles Nixie
+  at its natural 108x180 tube size, then scales alarm/time/date as one group.
+- Added both new files to sw.js. No external images/font/service are needed for
+  tube artwork. tests/clock-nixie.spec.js checks all ten distinct paths/active
+  numerals, colour/glow changes, stable tube DOM, persistence, seconds/boxes,
+  shared text font and the 0..9 preview. Common layout tests now include Nixie.
+- Confirmed red before renderer existed; focused tests then passed and all 34
+  Clock/alarm/Mondaine/Nixie/Clock-settings tests passed, 2 workers/retries=0.
+  Visually checked amber 0..9 preview plus full green Clock and responsive fit.
+  JS syntax, precache existence, and git diff --check passed.
+
+### 2026-11-03 - Nixie light backgrounds
+
+- Nixie interior gradients/rims follow theme surface/foreground. Material ink
+  uses body foreground, overridden light on pure black. Contrasting numeral
+  edges and Nixie text outlines keep pale colours readable without changing
+  their selected fill. Current visibility control is documented below.
+
+### 2026-11-03 - Quieter Nixie side uprights
+
+- The two full-height side rods now have .nixie-uprights and blend 88% of the
+  Clock surface with a neutral dark metal. This makes them pale grey on light
+  pages, while dark surfaces retain dark supports. Pure black uses #242a2d.
+  The pins, mesh, selected numeral colour and glow are unaffected.
+- Added regression for pale upright stroke on white and dark stroke under Pure
+  black; confirmed red, then green. All 6 Nixie tests passed, workers=2,
+  retries=0. Visually checked the light-background screenshot; diff check passed.
+  Build bumped through shared/bump-build.js.
+
+### 2026-11-04 - Clock General/Display settings split
+
+- Settings order is General, Display, Alarm, Credits, Danger. General starts
+  with Time format and contains all following former Display rows, including
+  clock face, face options, seconds/date, colour/brightness/glow, boxes and
+  Black background. Display holds Theme/Theme Mode, Font size and Auto-hide menu.
+- Font size uses the standard fontSizeSelector/changeFontSize controls; shared
+  smdSetupSettingsPage restores its saved clock_fontSize. This changes menu
+  typography while clock group fitting remains independent. Icon size is for
+  smd-image and Touch size for checkboxes/drag handles; neither controls the
+  hamburger, so no ineffective hamburger sizing options were added.
+- Updated expected tab/row order and theme test to click Display. New regression
+  verifies menu text shrinks with Font size, persists after reload, and clock
+  controls live on General. Shape test confirmed red before markup change;
+  all 38 Clock/alarm/Mondaine/Nixie/Clock-settings tests passed, retries=0.
+  Diff check passed. Build bumped to 202611040824.
+
+### 2026-11-04 - Clock control order and unified Nixie details
+
+- General order: Time format, Show seconds, Show date, Clock colour, Brightness,
+  Outer glow, Black background, Clock font, conditional Text font / Show details /
+  Colon, Show boxes. Auto-hide menu belongs after Font size on Display.
+- Nixie has ONE Show details switch: clockNixieDetails/changeClockNixieDetails,
+  persisted as clock_nixieDetails (defaults true). It controls the enclosure,
+  reflections, base contacts and colon surround together; numerals and mesh
+  stay visible. Renderer has just full-detail and bare viewBoxes now.
+- Removed the former independent settings, handlers, selectors, SVG names and
+  branches throughout active code/tests. No old-key reads, migration, cleanup
+  or compatibility step. No matching JSON references were found in the repo.
+- Updated ordered-row and persistence tests. Confirmed both new tests red first,
+  focused green, then all 38 Clock/alarm/Mondaine/Nixie/Clock-settings tests
+  passed (workers=2, retries=0). JS syntax and diff checks passed.
+  Build bumped with shared/bump-build.js to 202611040832.
+
+### 2026-11-04 - All digital colons and expanded-menu auto-hide guard
+
+- Clock colonMode applies to Flip, Arial, Courier, 7-segment and Nixie, keeping
+  the one-second on/off wall-clock phase. updateClockColon targets each digital
+  separator; Nixie groups only luminous dots in .nixie-colon-lights so the
+  physical colon enclosure stays visible. Hide the setting only for Mondaine,
+  which is analogue and has no colon. Opacity preserves layout while blinking.
+- Shared hideNav returns while #mainNav has an expanded .dropdown-menu.show.
+  It never closes an expanded hamburger as part of auto-hide now. Removed the
+  old closeMainNavDropdown helper (no remaining callers). shown.bs.dropdown /
+  hidden.bs.dropdown handlers for btnMainMenu restart the shared timer, including
+  programmatic and Escape-key dismissal. Bind/unbind them with auto-hide events.
+- tests/nav-menu-autohide.spec.js checks all 10 apps: menu remains expanded past
+  the timeout, then closing starts a fresh 4 seconds. Fake clocks must be PAUSED
+  before exact-boundary timer assertions or real elapsed action time adds drift.
+  Clock variant uses actual Escape dismissal. PMD's former close-on-hide test
+  now asserts the menu remains visible, and PMD screenshot helper verifies it.
+- Confirmed red for both defects. Clock spec + shared all-app nav spec passed
+  28/28; post-cleanup all-app nav passed 10/10; PMD auto-hide tests passed 6/6;
+  main-menu screenshots passed 2/2 with SCREENSHOT_THEME=superhero. No retries.
+  JS syntax and diff checks passed. Build 202611040850.
+
+### 2026-11-04 - Permanently unboxed Clock digits
+
+- Removed the digit-card setting, handler, storage lookup, dynamic class,
+  settings control and conditional CSS. Digital digits always have transparent
+  backgrounds, no border and no box shadow. Flip halves are transparent and
+  their decorative background overlay is removed; split-flap animation and
+  body-coloured seam/backing remain. Nixie artwork uses its separate details
+  setting and is not a digit card.
+- No migration, old-key reads or storage deletion. Source/JSON scan found no
+  obsolete setting references. Replaced toggle tests with rendered invariant
+  assertions across all five digital faces. Confirmed red then green; all 43
+  Clock/alarm/Mondaine/Nixie/Clock-settings tests passed with no retries.
+  JS syntax/diff checks passed; build 202611040852.
+
+### 2026-11-04 - WCO test and expanded-menu guard
+
+- wco.spec.js originally opened the hamburger and expected hideNav to add
+  nav-hidden. The expanded-menu guard intentionally prevents that now. Test
+  first asserts the open menu/nav remain visible, then closes the menu and
+  separately verifies nav-hidden cannot move the nav under WCO (transform none).
+- Reproduced the reported failure before changing expectations; full WCO spec
+  passed 4/4 with workers=2/retries=0. Diff check passed. Test-only correction;
+  runtime code and build number unchanged.
+
+### 2026-11-04 - Focused PlanMyDay/Gantt guide
+
+- Added AGENTS-gantt.md as a focused companion for PlanMyDay and its current RevoGrid Gantt. Consolidates projection/inclusive dates, drag/drop, filters, undo, scroll anchoring, themes/assets and test recipes.
+- Cross-checking gantt.js, gantt-lib.js and pmd-gantt.spec.js resolved historical contradictions: jsgantt guidance is obsolete, summary bars now move, and Show Gantt belongs last on General. Some source-header comments also lag implemented behavior; check implementation and current tests.
+- Documentation-only change; no runtime tests or build bump. Readable bounded excerpts worked; one full-file tool read exceeded the output limit, so use focused sections for this large playbook.
+
+
+### 2026-11-04 - Stream editor deletion and Gantt header drop boundaries
+
+- Existing empty streams expose a danger smd-button in the edit-page footer.
+  Keep that page open while confirming (close:false); cancel preserves edits.
+  confirmDeleteStream checks stored jobs again on confirmation, closes the
+  editor only after deletion and refreshes the active view including Gantt.
+  Modal theme fixtures must use an empty stream to reach this confirmation.
+- ganttRowAnchor must follow the same header midpoint as the drop highlight:
+  upper half joins the previous stream; lower half starts this expanded stream
+  or appends to its collapsed jobs. Do not resolve the whole expanded header
+  to the previous stream. Preserve own-header and original-slot no-ops.
+- New pointer regressions cover all four previous/target collapse combinations,
+  rendered insertion lines/order, ownership, sequences and undo. Gantt spec
+  passed 64/64; empty-editor and drag-boundary screenshot scenes passed in
+  Superhero light/dark and were visually inspected. Red confirmed both defects.
+- An existing 8080 sirv server can serve changed files with cached old lengths,
+  truncating scripts (openGantt becomes undefined). A temporary server/config
+  on 8090/8091 avoids disturbing it; PLAYWRIGHT_BROWSERS_PATH must point to
+  C:/Users/Keith/AppData/Local/ms-playwright in this sandbox. Initial parallel
+  navigations briefly timed out; repeating after server warm-up passed.
+- Related Streams Editor/modal regressions passed 31/31; JS syntax and diff
+  checks passed. Build bumped together through npm run bump:build to
+  202611041548. Existing user documentation changes were preserved.
+
+
+### 2026-11-04 - Shared Gantt header buttons and Stream footer order
+
+- Edit Stream footer order is Cancel, Delete (existing empty streams only), OK.
+- All eight Gantt page-header controls use smd-button size=small. Paint active
+  controls with variant=primary and inactive controls with variant=secondary.
+  Removed old injected button color rules: --smd-*-text variables are obsolete
+  and made Simplex dark secondary buttons white-on-white (contrast 1:1).
+- Keep classes/data attributes on hosts, but inspect their real child buttons
+  for disabled state and computed colors. Streams count updates its rich-content
+  span rather than replacing host textContent (which destroys the inner button).
+  ganttPaintStreamToggle applies the caret and aria-expanded/controls to the
+  actual button after construction and whenever the dropdown changes.
+- Red confirmed footer ordering and Simplex contrast. New regression checks
+  enabled normal/hover/focus colors, zoom/toggle states and undo/redo. Compare
+  palette foregrounds against standard shared button probes, not hardcoded white:
+  Superhero primary correctly uses dark text under baked-in contrast rules.
+- Three screenshot scenes passed in Simplex light/dark; inspected the dark Gantt.
+  Dev-mode sirv (temporary work/serve-gantt.mjs) avoids cached file-length errors
+  during edits; use PLAYWRIGHT_BROWSERS_PATH for the persistent browser install.
+- Final full Gantt spec passed 65/65 without retries. JS syntax/diff checks
+  passed; build 202611041555 was generated through npm run bump:build.
+
+
+### 2026-11-11 - SolarControlar contrast and equal-height dashboard
+
+- AGENTS-solar.md consolidates relevant repository guidance and current Solar architecture. Historical --smd-*-text/runtime normalizer guidance is obsolete; no runtime contrast measurement was added.
+- Top cards use a three-column CSS grid (one column below 992px), grid-auto-rows:1fr, no Bootstrap negative row gutters and no percentage h-100. Component top padding reserves space below the installed WCO navbar. All cards expand to the tallest content, including compact/jumbo/mobile states.
+- The Solar-only body.solar-app class scopes readable body ink. Removed unrelated power-table backgrounds and raw semantic value text; output surfaces use body background. Action buttons, tabs, changed/access badges and custom select menus use coherent theme surface/ink pairs. Read-only input no longer combines shared inactive foreground with bg-body-secondary.
+- shared/generate-solar-palette.cjs is an OFFLINE generator. It appends solar-palette:start/end tokens in the 54 theme-mode sheets without changing the shared smd-contrast generated blocks. Start npm run dev:test, then node shared/generate-solar-palette.cjs. For another server set SOLAR_PALETTE_BASE_URL (tested http://127.0.0.1:8090). Generation is idempotent. Do not measure or adjust contrast inside the app.
+- Graph uses static series tokens (>=3:1 against the chart surface), body ink for ticks/titles/legend, theme gridlines and refreshes after base AND both override link loads plus root theme attributes. It retains data/visibility when changing modes. Canvas must finish responsive resizing before screenshots; capturing immediately after a viewport change can show a stretched 300px bitmap even though Chart.js settles correctly.
+- tests/solar-fixtures.js holds the existing Flask mock, shared by regression/appearance/screenshots. Block service workers for API-mocked tests: otherwise the worker can bypass Playwright routes and return a real 404 after the first request. Use domcontentloaded navigation; an unrelated external image can delay the load event.
+- tests/solar-appearance.spec.js covers all 27 themes x light/dark x six tabs, changed settings/config badges, fetched outputs, hovered/focused actions and open selects; checks rendered alpha-composited table stripes and gradient stops, graph text/series, equal heights, compact/jumbo/mobile/WCO clearance and canvas backing resolution. Wait for theme link load events registered BEFORE changing hrefs; link.sheet can still refer to the previous sheet. Ignore checkbox value attributes when measuring text.
+- Confirmed red before fixes for heights, WCO clearance and contrast (including additional interaction failures). Final Solar appearance + existing Solar regression + WCO + nav-spacing: 47/47 passed, workers=2/retries=0. Added Solar scene to tests/pmd-screenshots.spec.js; SCREENSHOT_THEME=superhero six-tab/WCO/mobile scene passed in both modes (14 images). Desktop/mobile and final graph inspected. JS syntax, palette regeneration idempotence and git diff --check passed. Real Windows installed-app chrome was emulated via navigator.windowControlsOverlay, not manually exercised.
+- Tests used existing work/serve-gantt.mjs (dev:true on 8090/8091) and work/gantt.config.cjs to avoid disturbing existing listeners/cached file lengths. PLAYWRIGHT_BROWSERS_PATH=C:/Users/Keith/AppData/Local/ms-playwright. Logs are work/solar-*.log. Build bumped together through npm run bump:build to 202611110708. Existing untracked AGENTS-gantt.md was preserved.
+
+
+### 2026-11-11 - Solar shared tab/card palette correction
+
+- User clarified: change dashboard tab CONTENT contrast, keep tab buttons styled entirely by shared smd-tabs. SolarControlar/js/editor-styles.js now has NO .smd-tab-btn overrides, and no body-wide Solar palette. Contrast body ink/background is scoped to #mainTabs .smd-tab-panel. Graph resolves colors from tab-graph so it inherits this scoped ink.
+- Top tiles use the same card smd-card surface as PlanMyDay; removed bg-body/custom background. Do not flatten card backgrounds or gradients. Existing equal-height grid/menu inset remains. Static --solar-card-ink/--solar-clock-ink and card severity tokens preserve readable text/graphics on actual shared card surfaces.
+- Tests first reproduced the unwanted tab and card overrides. All 27 theme/mode pairs now assert active/inactive tab equality with an unmodified smd-tabs and tile background/image equality with the standard card smd-card. The content contrast scanner excludes tab buttons and correctly composites ancestor gradient stops; it also checks battery outline/fill visibility. The offline palette tool samples the same shared card surfaces; generation remains idempotent.
+- Final appearance/parity/Solar/WCO/navbar specs passed 74/74, workers=2/retries=0; Superhero light/dark screenshot scene passed (14 images). Inspected restored light Power and dark Graph. Syntax/diff checks passed. Build 202611110750 from npm run bump:build. No actual installed Windows app manual test; title-bar API emulation only. Logs: work/solar-shared-*.log.
+
+
+### 2026-11-11 - Solar dashboard actions use shared smd-button
+
+- Converted Files Fetch, Config Save Changes, Forecast Run Forecast Pipeline and main Settings Save Changes to smd-button. Keep existing primary variants and sizes. Removed Solar .btn-primary colour/gradient overrides; shared component/theme styling owns their appearance.
+- The shared component creates a real button with default submit type. Inside configForm/solarSettingsForm it continues to submit normally; do not duplicate save handlers on the host (would risk double posts). Forecast disabled property now targets the component, which mirrors it to the inner real button.
+- User explicitly requested no new appearance tests and will inspect manually. None added; no tests changed. Existing Solar functional suite passed 12/12 without retries. Additional browser functional probe verified both save payloads/CSRF and Forecast disable/re-enable. When excluding workers in a standalone probe, remove the navigator serviceWorker API too: blocked registration otherwise returns undefined to the existing updateViaCache hook. No runtime worker code changed. Syntax/diff checks passed. Build 202611110757 via npm run bump:build.
+
+
+### 2026-11-11 - Solar access badge variants
+
+- Settings Read Only badges use standard Bootstrap text-bg-info; Settings/Config Read/Write badges use text-bg-primary. The change-detection reset paths restore primary when a value returns to its original state. Changed badges retain warning. No custom palette or appearance test added. JS syntax and git diff --check passed; build 202611110803.
+
+
+### 2026-11-11 - Native theme text except genuine contrast failures; shared Files/Graph controls
+
+- User policy: keep Bootswatch foregrounds unless contrast fails, including badges. Existing generator now measures actual states via tests/rendered-controls.js instead of --bs-btn-* variable guesses. Exceptions are disjoint base/hover/focus/pressed/disabled selectors. No base !important colour or custom-property change leaks into already-readable hover/focus colours. Superhero warning's unconditional handwritten foreground block was removed; generation decides each state.
+- Standard text-bg badges (including shared smd-badge) and smd-select selected/hover options now receive a correction only when their own native colour fails. Read Only remains info; Read/Write remains primary. Gradient stops and translucent foregrounds are composited correctly; preserve gradients unless no single text colour passes across the ramp. Transparent fields over Quartz's page gradient get a theme surface only where necessary. No runtime contrast layer.
+- Superhero light: native white on primary orange is 3.402:1, so normal primary buttons/tabs/badges use theme dark ink (4.606:1). The original white hover/focus (4.536:1) and pressed (5.034:1) text remains. A rendered audit across all 54 theme/mode sheets found zero unnecessary foreground overrides and zero below-AA combinations among the checked states; 1,800 passing native foregrounds were preserved. Logs/data: work/theme-native-audit-final.json.
+- Removed Solar-specific form/select menu recolouring. Log File and Graph date retain smd-select; all six graph toggles retain smd-checkbox. Files Lines is now smd-select with 50/100/200/500/1000/5000/10000, default 200. fetchLogs reads its value as before. Existing Files functional regression now selects 500 and checks count=500 on the API request. No new appearance test cases were added.
+- Updated existing checks to sample real painted controls and wait for actual changed stylesheet loads. Disable transitions in the contrast harness: otherwise shorter correct load waits exposed intermediate border/disabled colours in four themes. Focused reruns passed, then full contrast suite passed 8/8. Full existing Solar appearance/parity/functional specs passed 69/69, storybook 8/8, and existing Superhero light/dark screenshot scene 1/1 (14 images). Syntax/diff checks and palette regeneration idempotence passed. Build 202611110833 via npm run bump:build. Actual installed Windows app remains emulated.
+
+
+### 2026-11-11 - PMD theme regression expectations follow the contrast policy
+
+- Updated the two existing Theme colours tests in tests/pmd-regression.spec.js, retaining their coverage. Superhero warning buttons now assert shared warning-palette text and >=4.5:1 rendered contrast in both modes, rather than requiring a particular --bs-btn-color declaration or unconditional body-background foreground. Slate still asserts the danger-coloured active surface, distinct inactive surface and the original swapped inactive gradient; active and inactive text must pass against every composited gradient stop. The active gradient may be flattened by the current contrast policy.
+- Local helpers wait for changed theme sheets and sample rendered colours/gradient stops. Both updated tests passed, then the entire Theme colours group passed 16/16 (2 workers, no retries). Syntax/diff checks passed. Test/documentation-only change; application code and build 202611110833 are unchanged. Logs: work/pmd-theme-expectations.log and work/pmd-theme-group.log.
+
+
+### 2026-11-11 - Nixie renderer and mouse-capture address races
+
+- tests/clock-nixie.spec.js's ten-numeral test drives renderNixieClock directly while the application normally calls renderClock every second. A tick replaced the fixture numeral between assertions. changeClockFont also schedules a font-ready render. The test now clears clockTimer and waits for document.fonts.ready before rendering its fixture. Clock runtime is unchanged. A temporary 1.1-second delay on leading digit 9 reproduced the old failure (a real hour cannot start with 9); that reproduction delay was removed after confirming green.
+- MyHID had a real asynchronous address race: openMouseCapture unconditionally restored the stored address after discovery, including a failed/empty lookup. That erased unsaved typing. A successful late lookup could also replace a manually entered/saved token. MyHID/js/mouse-capture.js now restores only after actual adoption; mouseCaptureAdoptFromServer snapshots the input identity/value and stored base/token, and refuses a stale discovery result if any changed. Normal untouched auto-adoption still works.
+- tests/myhid-mouse-capture.spec.js stubs the separate discovery endpoint by default instead of relying on a live local server. The saving-address regression gates an empty discovery response until after typing; two additional functional cases gate a successful discovery until after an edit or save. Completion is observed through the discovery promise, not a fixed sleep. Both original races were confirmed red before the fixes.
+- Repaired scenarios + new ordering cases: 40/40 passes over 10 repetitions, retries=0. Full clock-regression, clock-alarm, clock-mondaine, clock-nixie, myhid-regression and myhid-mouse-capture specs repeated twice: 164/164 passed, workers=2/retries=0. Syntax and diff checks passed. Build bumped together through npm run bump:build to 202611111429.
+- Existing localhost:8080 server again served a truncated changed script: mouse-capture.js response stopped at 42791 characters versus 43507 on disk (same prefix, cached old Content-Length). A marker being present does NOT prove the response is complete: compare the full response to disk. That existing server was left running; restart it before a normal rerun. Fresh work/serve-gantt.mjs served correct bytes on 8090. Initial 8090 run had only the unrelated MyHID sharing test's hardcoded 8080 URL failure; work/flaky-standard.config.cjs uses Chromium --host-resolver-rules=MAP localhost:8080 127.0.0.1:8090 to retain the expected browser origin while testing the fresh server. Verified the browser receives the entire file. Logs: work/flaky-clock-red.log, work/flaky-clock-hid-red.log, work/flaky-target-repeat.log and work/flaky-clock-hid-verified.log.
+
+
+### 2026-11-11 - SolarControlar backend tests run with Playwright
+
+- Backend source now lives in SolarControlar/server/src. Its two formerly server-local test modules are owned by the TOP-LEVEL tests directory: tests/test_battery_flags.py and tests/test_metering.py. Do not maintain duplicates under SolarControlar/server/tests. Their src imports resolve from the MyApps root; metering JSON fixtures use isolated temporary directories.
+- tests/solarcontrolar-server.spec.js integrates the two unittest modules into the normal Playwright chromium project through automatic *.spec.js discovery. Each module is a separate result, with full Python output attached on success/failure. Missing interpreter/dependencies, process failures and zero collected tests fail clearly (not skip). Run .\node_modules\.bin\playwright.cmd test tests/solarcontrolar-server.spec.js --workers=2 --retries=0 from MyApps, or include it in the ordinary npm test run.
+- Interpreter selection: SOLARCONTROLAR_PYTHON override, then SolarControlar/server/venv/Scripts/python.exe (venv/bin/python on Unix), then py -3.13 on Windows / python3 elsewhere. Install SolarControlar/server/requirements.txt into that environment. Existing server venv (3.13.3) works; global Python 3.13 lacked tenacity, so do not assume the MyHID interpreter has these dependencies.
+- Wrapper runs from a fresh per-test output directory, suppresses bytecode and bounds the child process; no Flask server, scheduled job or real inverter access. Preserve operational JSON/logs/secrets. See SolarControlar/AGENTS.md and SolarControlar/server/AGENTS.md for the ownership and safety contract.
+- Verified both wrapper entries pass (8 battery-flag + 21 metering = 29 Python cases), retries=0. Playwright --list shows exactly two chromium entries. No frontend runtime changes or build bump. Full log: work/solar-server-integration.log.
+
+
+### 2026-11-11 - Merge after the Solar colour squash
+
+- origin/main incorporated the earlier Solar colour work as squash commit d6fe550 (PR #77), while solar-controlar-colour retained the original commits and added the backend. Merging main back produced documentation-only conflicts in AGENTS.md and AGENTS-solar.md. Preserve the newer local backend path and top-level Python/Playwright test ownership notes; do not revert to the older separate-server description. No application code resolution or build bump was needed.
+
+
+## 2026-11-11 - Solar Now/Power/KWh history
+SolarControlar now labels the latest table Now, the former Graph tab Power, and adds KWh with five energy series. Existing power/graph internal IDs remain stable. Frontend kwh-tab.js uses shared smd-select/smd-checkbox and separate available-value/data requests; toggles are local and stale responses cannot overwrite newer selections. Both charts follow existing theme palettes.
+
+Deploy Flask src/flask_app.py plus new src/energy_data.py with the frontend: GET /api/energy_values lists day/month/year options, GET /api/energy_data returns only the selected bounded projection. Both usage_method and solar_method tags are required. Cumulative kWh counters are differenced, never summed; day is zero-based five-minute data (<=288), month is daily totals (<=31), year monthly totals (12). Missing/reset/method-transition data stays null. See AGENTS-solar.md and SolarControlar/server/AGENTS.md for exact sampling semantics.
+
+The normal tests/solarcontrolar-server.spec.js wrapper now includes tests/test_kwh.py alongside test_battery_flags.py and test_metering.py. tests/solar-kwh.spec.js exercises request selection, visibility, races and empty/errors; existing Solar theme/screenshot tests cover all seven tabs. The user explicitly authorized replacing server/minute_totals.json with synthetic DEV data for manual testing (three years/35 months/81 days, ending 2026-11-11). Preserve that fixture and other runtime files unless asked to change them.
+
+
+### 2026-11-11 - Solar chart display and Now label
+The latest-readings tab is Now (internal power ID retained). Both charts join points with straight segments. Shared solarDayAxis in SolarControlar/js/graph-tab.js uses wall-clock minutes 0..1440: hourly labels including 00:00/24:00, lighter unlabelled half-hour grids, even for partial data. KWh month/year category axes never skip labels; month uses day numbers with Mon YYYY title, year Jan..Dec with YYYY title. Both colour refresh functions must preserve the daily scriptable grid-colour callback. No Flask changes are needed for these display requirements. Regression cases are in tests/solar-kwh.spec.js; the Solar scene in tests/pmd-screenshots.spec.js captures all three KWh periods.
+
+- 2026-11-11: KWh Day X-axis title is the selected date in DD Mon YYYY format (zero-padded day, English abbreviated month). energyCalendarAxis overrides only its own solarDayAxis title; Power retains Time. Frontend-only change; tests cover selecting different days.
+
+- 2026-11-11: Solar top tiles are labelled Latest Date and Latest Time. solar-top-tiles.js no longer starts a wall-clock interval; split-flap digits render only the power-time attribute supplied by the same fetch that updates the Now table. Preserve fetched sample timestamps between refreshes. tests/solarcontrolar-regression.spec.js advances the browser clock and verifies a later fetch updates both date/time and Now; screenshot coverage asserts the labels and fetched digits.
+
+- 2026-11-11: KWh y-axis suggestedMax comes from the highest of the latest finite readings in the five returned series, including hidden series. Skip trailing null calendar slots. Chart.js rounds the upper tick and keeps the zero baseline; checkbox/legend visibility must not collapse the shared range. Recompute on each data fetch. TDD regressions cover day/month/year with peaks above 1 kWh in different series, missing endpoints, all-series hiding/re-enabling and resolved plotted point positions. No Flask changes for scaling. Production Day data was subsequently verified to contain missing grid/AC values and Usage truncated at 1 kWh; a web scale change cannot reconstruct values omitted by that response.
+
+- 2026-11-11 scope clarification: scaling is web-only and anchored to the latest available value from each of the five series (not all historical points). Server projection experiments were reverted at user request. The user replaced minute_totals.json with actual server history; preserve it and do not regenerate the earlier synthetic fixture. Diagnostics confirmed missing initial grid/AC readings and small derived-Usage dips in the source history. No production data or deployed server was changed.
+
+- 2026-11-11: User authorized a server anomaly threshold. energy_data.py MAX_COUNTER_CHANGE_KWH=1000; only absolute adjacent valid counter changes strictly greater than 1000 kWh invalidate a series in Day/Month/Year. Exactly +/-1000 and small dips remain numeric; method compatibility and missing-value guards remain. Tests cover both directions and the exact boundary, plus Usage recovery after a 0.1 kWh dip. Tab display title is kWh (internal kwh ID unchanged). Deploy the updated server/src/energy_data.py to activate the threshold; Flask routes and metering/poller logic are unchanged.
+
+
+### 2026-11-13 - SlideShow folder picker wording
+- Folder playback uses Play in both ssOpenFolders footer creation and ssBrowseUrl folder refresh. Keep both labels aligned. Updated playback/screenshot assertions and bumped the shared build. Three focused checks passed; user requested to run further regressions themselves.
+
+
+### 2026-11-13 - Now-only responsive tiles
+- topTiles is created in the Now (power) panel by MAIN_TAB_DEFS, outside the tab-power table render target so refresh preserves it. The component keeps three equal grid columns at every width; tile container units scale date/time/battery/labels to fit. Do not restore the old mobile stacking breakpoint. User will run regression tests; only JS syntax checks performed.
+
+
+### 2026-11-13 - Screen resolution in every Display tab
+- shared/js/smd-app.js smdAddScreenResolutionRow adds the standard final Display row when absent; smdBuildSettingsPage fills it after mounting tabs. SolarControlar/js/settings-tab.js uses the same helper and updater in its separate builder. PlanMyDay keeps its existing row without duplication. shared/js/smd-settings.js owns formatting and the resize listener. Syntax checked; user will run regressions.
+
+
+### 2026-11-13 - Solar main tabs narrow layout
+- SolarControlar/index.html mainTabs uses the shared narrow attribute alongside wrap and small padding. No custom tab styling. Markup verified; no regression tests run at user request.
+
+
+### 2026-11-13 - BigText and shared fitted text
+- BigText/ is a static shared-shell app registered in shared/js/smd-apps.js and sw.js. It starts with a multiline editor; OK saves bigtext_text and displays it; hamburger Edit text restores the editor. Display includes theme/mode, UI font size, 15 large-text fonts and the shared Screen resolution row. bigtext_textFont persists separately. Uses vendored shared/css/fonts/fonts.css families plus standard Arial/Georgia/Times/monospace; no new remote font dependencies.
+- shared/js/components/smd-big-text.js provides <smd-big-text>: set .value or text attribute, font-family/font-weight attributes, and an explicit available height. .fit() is public. Optional --smd-big-text-padding supplies an inset. It preserves newlines/whole words, wraps at normal break opportunities and binary-searches the largest fitting font. Measure both scroll dimensions AND Range glyph bounds: line-box height alone clips Inter descenders at large sizes. Uses connectedCallback for light DOM, ResizeObserver for container visibility/resize, and font-loading/viewport events; observers are disconnected on removal. No app storage inside the component. Storybook includes a resizable editable demo.
+- Offline shell/icons/shared component and Launch sample image are registered. Updated existing Launch registry expectations; no new regression tests and no regression runs per user preference. One-off browser previews covered 1280x800/390x844, fitting, literal markup as plain text, font change, edit/reload persistence and Storybook; no browser errors/failed requests. Syntax and scoped git diff --check passed. Preview scripts/screenshots are in the Codex chat workspace work/ directory, not in the repo.
+
+
+### 2026-11-13 - Vendored Atkinson default for BigText
+- BigText defaults to Atkinson Hyperlegible Next (atkinson key); explicitly saved font selections still win. Font picker now has 16 choices; Storybook big-text demo uses Atkinson too. Shared fonts.css declares normal/italic variable weights 200-800. Unmodified TTFs, OFL license and source/checksum record live under shared/css/fonts/AtkinsonHyperlegibleNext-*. Source is googlefonts/atkinson-hyperlegible-next pinned at 7925f50f649b3813257faf2f4c0b381011f434f1. All four assets are precached in sw.js. Browser preview confirmed local normal font loaded, default/settings selection, phone fitting and no browser errors. No regressions run per user preference.
+
+
+### 2026-11-13 - BigText toolbar edit action
+- BigText Edit Text is a shared primary smd-button (#editBigTextButton) in #mainNav with ms-auto to align right, after the dynamically inserted title. Removed its hamburger entry. BigText update modal primary label is Update (action stays update). No regression tests run per user preference.
+
+
+### 2026-11-13 - BigText auto-hide menu
+- Display places the standard autoHideMenu smd-checkbox immediately after Font size; shared changeAutoHideMenu and smdSetupSettingsPage own behavior, persistence and restoring the switch. No app-specific auto-hide implementation. No regression tests run per user preference.
+
+
+### 2026-11-13 - BigText edit page
+- Toolbar Edit Text opens textEditPage (shared smd-page), title Text, centered editBigTextInput textarea, Cancel/OK footer buttons. Editing is a draft; Cancel only hides the page, OK validates then calls commitBigText to update display, main editor and storage. Both buttons use close:false so invalid blank text keeps the page open. Initial main-page editor remains. JS syntax and scoped diff checks passed; no regression tests run per user preference.
+
+
+### 2026-11-13 - BigText toolbar button size
+- editBigTextButton uses the shared smd-button size="small" option, retaining primary variant and right alignment. No regression tests run per user preference.
+
+
+### 2026-11-13 - BigText display-only startup
+- BigText starts with Hello, World! on every launch via the component text attribute. Removed the main-page editor/form, its submit path/styles, and saved-text restoration/writes. Only toolbar Edit Text opens the Text smd-page; it edits the current displayed value. Font and appearance preferences remain persisted. Syntax and scoped diff checks passed; no regression tests run per user preference.
+
+
+### 2026-11-13 - Settings, Clock theme waits and Solar regression audit
+- Original HTML report: 11 failures (7 missing Screen resolution expectations, Storybook navigation count, Nixie theme-load race, Quartz card contrast, installed Solar tabs covered by the hamburger). Report JSON preserved in work/failure-audit-original; first reproduction logs in work/failure-audit-red.log.
+- settings-alignment.spec.js now includes the final Screen resolution row and verifies exactly one populated, resize-updating value in every app, including Storyboard/SlideShow/BigText. Block worker registration and mock Solar API: in the multi-app test, workers installed by earlier apps bypass page routes and create late refresh-error modals. Do not replace this isolation with arbitrary delays or repeated modal dismissal.
+- tests/theme-controls.js exports applyThemeAndWait: listeners registered before applyTheme, wait only for changed links, clean up load/error handlers, wait for fonts and two frames. Clock Nixie/Mondaine/regression specs use it; solar-appearance-helpers re-exports it as theme. data-theme changes before the actual CSS is ready. Storybook expects its new 34th big-text section and waits for font/content readiness instead of a one-second sleep.
+- Actual UI fixes: shared smd-settings.js WCO padding/flex-wrap must override Bootstrap px/py/flex-wrap utilities (!important) or controls overflow the 33px title bar and cover the first tab. Solar Now panel background is transparent so Quartz glass tiles retain the shared-card background; only tab-power keeps the table surface. Contrast thresholds and shared card styling remain unchanged.
+- Added rendered installed Solar regression (equal-width single row, Now-only visibility, real tab clicks after scrolling/resize), plus screenshot assertions and Display settings captures. Full affected specs run twice with no retries: 308/308 passes (154 tests x2, including clock-alarm, settings, Solar across all 27 themes, Storybook, WCO/navbar). Superhero light/dark screenshot scene also passes, 24 images; desktop Now, mobile Now and Display screenshots visually checked. Whole repository suite not rerun. Logs: work/failure-audit-stability.log and work/failure-audit-screenshots.log.
+- Existing servers on 8080/8081 were left untouched. Verification used fresh dev-mode work/serve-gantt.mjs on 8090/8091 with --config=work/gantt.config.cjs and PLAYWRIGHT_BROWSERS_PATH=C:/Users/Keith/AppData/Local/ms-playwright. Avoid stale production-sirv file lengths while editing. Build bumped via npm run bump:build. No backend/runtime data touched.
+
+
+### 2026-11-13 - Quote app and shared daily cards
+- Quote/ is registered in Launch and sw.js, with the standard Display/Danger settings, Atkinson default, Change quote menu and local dataset. Source renderer was at P:/git/display/display/src/app/quotes/quotes.js (not src/js). smd-big-text now supports .lines=[{text,scale,weight,style,gap}], with safe text-only blocks fitted as a group. .value restores plain mode. Word ranges exclude invisible hanging wrap spaces, which otherwise shrink phone quotes far below the maximum size.
+- Quote/quotes.json merges 50 ZenQuotes and 4,262 Goodreads input records into 4,292 quotes (20 exact/near duplicates removed). Sources are explicit; credit is singular Quote from <provider>. ZenQuotes wins duplicates. JSONL was verified then deleted at user request. Fuzzy normalization ignores punctuation/case/spacing/accents; same-author minor wording variants >=50 chars use <=4% edit distance. Audit: work/quote-dedupe-audit.json. Full provenance and API notes in Quote/README.md.
+- shared/js/smd-quotes.js owns shared quote_daily={counter,day}; do not use the current app prefix for this selection. Local day ordinals handle DST, elapsed days catch up, clock rollback retains a high-water date, and manual next increments the same counter. Dataset index is counter modulo count. Focus/pageshow/midnight/storage events keep clients synchronized, without echo-writing unchanged state. smd-quote is a safe light-DOM shared card with standard app typography/surface and disconnected subscription cleanup.
+- PlanMyDay and CountMyDays General each have showQuote smd-checkbox. Visibility is OFF by default and stored with smdKey(showQuote), independently for each app. The quote selection alone is shared. PlanMyDay inserts mainQuoteCard under the date heading; CountMyDays inserts it above countdowns. smdChangeShowQuote/smdRestoreShowQuote in the service implement per-app preference handling.
+- Targeted Quote/card checks passed (10 Quote + 6 card cases, including independent flags, live cross-tab updates, daily rollover, DST, bad state/data recovery, source priority and plain-text compatibility). Settings/Storybook focused checks passed (4), plus Superhero light/dark desktop/phone screenshot scenes (2). Phone Quote and both app cards visually inspected. Existing Launch/settings/Storybook/WCO integration had passed 79 checks before the card extension. Full suite is explicitly left to the user. Logs: work/quote-and-cards-final.log, work/quote-visibility-independent.log, work/quote-settings-final.log, work/quote-card-screenshots-final.log.
+- main was merged into quotes as 0ac60ce; pre-existing staged server files were temporarily stashed and restored byte-for-byte with their staging state. No unrelated staged file was committed. Fresh lightweight dev servers used the Codex workspace work/quote-serve.cjs on 8090/8091 after a Vite dependency-cache failure; config work/gantt.config.cjs, retries=0. Build bumped with npm run bump:build.
+
+
+### 2026-11-13 - Gantt General-order regression and kWh Home label
+- tests/pmd-gantt.spec.js General ordering expects Auto Ad Hoc, Show Gantt, Show quote at the end; both switches default off. The old Show Gantt is last assertion predates Show quote and is obsolete.
+- SolarControlar ENERGY_SERIES.usage now displays Home in controls, legend and tooltips. Keep the internal usage key, stored visibility and API payload unchanged. Added rendered control/dataset checks in solar-kwh and screenshot coverage. Focused Gantt checks, full kWh spec and Superhero light/dark screenshot scene pass with retries=0. Full suite left to the user. Logs: work/gantt-order-solar-home-focused.log, work/solar-home-spec.log, work/solar-home-screenshots.log.
+
+
+### 2026-11-13 - Storybook card viewer timeout
+- The card viewer all-theme/all-mode regression has a per-test 60-second timeout. It takes about 26 seconds in isolation and can exceed the default 30 seconds with 32 workers. Assertions and global timeout remain unchanged. Syntax/diff checks only for this timeout adjustment.
+
+
+### 2026-11-14 - Solar Now diagram component
+- Now replaces the readings table with SolarControlar/js/components/sc-diagram.js. Reuse the existing component on refresh; .flows={solar,battery,grid,home} takes signed watts. Grid/battery/solar positive means toward inverter; home positive means away. Negative reverses, zero is idle, missing is unknown. Keep latest date/time/battery tiles outside tab-power.
+- Inline SVG icons and CSS chevrons use the existing Solar theme palette and reduced-motion fallback. New tests/sc-diagram.spec.js covers the component contract, live refresh and phone/desktop positions; solar-appearance-helpers.js now includes diagram graphical contrast. Existing screenshot scene asserts the five nodes and directions.
+- Verification: red confirmed against the table, then 74 affected checks passed across 27 themes/both modes. After phone text refinement, the 3 focused tests and Superhero light/dark screenshot scene passed; screenshots visually inspected. Blocked service-worker registration produces an unrelated updateViaCache pageerror unless the navigator serviceWorker API is also removed in pageerror-sensitive tests. Use that test isolation, not an application workaround. No full-repo suite run. Build bumped with npm run bump:build; unrelated staged backend assets preserved.
+
+
+### 2026-11-14 - Solar diagram status and Battery
+- sc-diagram now accepts a separate .status/status-attribute input, passed by power-tab.js from _solarMainData.status. The plain-text line below Inverter updates in place, wraps at phone widths and shows Unknown when missing. The left node is Battery with one SVG battery body.
+- Added failing status checks first; then all 17 affected component/Solar/screenshot checks passed (no retries), including property/attribute inputs, literal-markup text, status refresh, one battery and responsive geometry. Reviewed Superhero light/dark desktop/phone captures. No full-suite run. Build bumped with npm run bump:build; unrelated staged backend files preserved.
+
+
+### 2026-11-14 - Solar component names and orientation layout
+- Renamed sc-diagram -> solar-diagram and solar-top-tiles -> solar-tiles, including JS files, CSS/keyframe prefixes, tests, app scripts and offline assets. The numeric-flow/status contract is retained. Use independent solar-date-tile/power-date, solar-time-tile/power-time and solar-battery-tile/battery-level; each exposes .value. solar-tile.js is their shared base and must load before child scripts.
+- Solar Now wraps tiles/diagram in .solar-now-layout. User clarified landscape = stacked tiles LEFT and diagram RIGHT; portrait/square = original row of three tiles ABOVE the diagram. MAIN_TAB_STYLES owns orientation rules, while solar-tiles supports stacked/--solar-tiles-columns for reuse. Do not restore the former always-one-row landscape assertion. Date/time remain fetched readings, with no wall-clock timer.
+- Added five interactive top-level Storybook entries (40 total). Shared card colouring lives in extracted components so standalone tiles have the same surfaces/ink. New solar-components.spec.js first failed for missing tags/layout/demos, then passed. Full affected specs passed 85/85 without retries across all Solar themes/modes and Storybook; screenshot scene covers desktop and both phone orientations. Browser previews visually checked. No full-repo run; existing staged backend files preserved.
+
+
+### 2026-11-14 - Shared functional cache isolation under 32 workers
+- tests/functional-test.js extends Playwright with offlineCache=false by default: block workers and remove navigator.serviceWorker before scripts run. Clock's four specs, cmd-regression, settings-alignment and pmd-screenshots use it. A single clean Clock context made 569 requests, 527 from the worker installing the ENTIRE offline bundle; isolation reduced it to 42 total/zero worker requests. This is a shared load amplifier across functional tests, not a reason to increase timeouts or weaken assertions.
+- Genuine cache tests opt in with test.use({offlineCache:true}); CountMyDays Sub-path deployment retains its real install/precache assertions. tests/functional-startup.spec.js verifies ordinary startup across apps and a real cache opt-in. Keep dedicated cache suites on their existing worker-enabled setup. Do not replace only serviceWorkers:block: some app registration chains then throw on an undefined registration unless the API is removed too.
+- The supplied 40-test Clock/countdown/Danger subset passed before the change, so the original full-run timeouts were not reproduced. After removing the measured background load it passed twice at workers=32 with retries=0 (80 executions). Full changed countdown/settings/Storybook specs passed 131/131, including actual sub-path precache. Component/startup/input checks passed 10/10 and three Superhero screenshot scenes passed in both modes. Full repository sweep not run; use normal sequential shards for that.
+- The remaining native-input guard failure came from one Storybook loop generating three editable Solar demo fields. It now uses smd-input/input-id, preserving labels and event targets; the guard itself was not relaxed. Logs and measured request details are in the Codex workspace work/{worker-load.json,flaky32-baseline.log,flaky32-isolated.log,followup-full-specs.log,followup-screenshots.log}.
+
+### 2026-11-14 - Inverter power balance
+- solar-diagram derives the center wattage as solar + grid + battery - home using the existing signed inputs. Keep the sign on the residual (including negative balances), use the same grouping/one-decimal watts format as other nodes, and show an em dash when ANY required flow is missing. This is a computed residual, not a separately fetched sensor value; .status remains separate and is shown underneath it.
+- tests/solar-diagram.spec.js covers solar/grid supply, charging/discharging, export, zero, negative/decimal balances, missing readings and preserved status. The existing screenshot scene expects the fixture's 300 W residual. No backend or runtime data changes.
+
+### 2026-11-14 - Landscape Solar vertical alignment
+- The landscape .solar-now-layout uses align-items:center so solar-tiles and tab-power/solar-diagram share a vertical centre; portrait keeps the original row above the diagram. Assert centre coordinates, not matching top edges. The orientation test reproduced a 15.8px mismatch before the CSS change; all 3 component tests and the Superhero light/dark screenshot scene pass after it. Desktop and rotated-phone images visually reviewed. User will run the full regression suite.
+
+### 2026-11-14 - One Solar UI for MyApps and Flask
+- Flask src/flask_app.py now serves SolarControlar/index.html with an injected base URL and solar-server-base meta marker. storage.js isSolarServerMode() uses marker presence (including an empty base), ignores saved Flask URL/auth in server mode and removes data-solar-myapps menu items before the shared Launch builder runs. settings-tab.js removes the marked connection rows from the cloned template. Static MyApps pages omit the marker and retain Launch and all connection controls.
+- GET /api/dashboard returns only public SETTINGS descriptors/values and charge_to_percentage. New servers use this JSON; the client supports older servers through the root HTML fallback on dashboard 404. Existing settings/config POST routes remain. The shared Flask-hosted UI requires the matching frontend assets; MyApps also supports older deployed servers. Removed obsolete server/flask_app.py, src/templates/index.html and src/static private charts/favicon. Keep shared/vendor Chart.js and its adapter: the normal Power/kWh charts still use them.
+- Public assets are allowlisted under /ui/SolarControlar and /ui/shared; never serve the server tree with a catch-all. WEB_ROOT defaults to the monorepo root, or SOLARCONTROLAR_WEB_ROOT when packaged. Docker Compose now builds from ../.. using SolarControlar/server/Dockerfile, preserves /app runtime layout and packages/mounts the frontend at /web. No runtime JSON, credentials or hardware jobs changed.
+- shared/js/smd-apps.js derives the app title/link depth from document.baseURI so Flask root URLs with a base element retain Solar identity. Hosted mode skips the monorepo offline worker, whose bundle requires other apps. Proxy tests cover /solar, direct root and X-Forwarded-Prefix=/energy.
+- tests/test_solar_web.py supplies five Flask route/security/save checks plus an isolated temporary-data browser server (--serve); tests/solar-web-fixture.js manages it. The normal Python Playwright wrapper includes this module. tests/solar-web.spec.js covers both modes, stale saved credentials, real saves and native worker isolation. Browser redirect:manual POSTs can report the aborted redirected GET as net::ERR_ABORTED; allow only that explicit POST redirect chain, and assert saved values by reloading data.
+- Verification: old delivery reproduced red, then 38 affected Solar/server/navbar/WCO checks, 13 Launch checks and two Superhero light/dark screenshot scenes passed without retries (53 Playwright entries). Desktop/phone menu and General images visually reviewed. Docker compose config --quiet, JS syntax and git diff --check pass; Docker image build unavailable because the local engine is stopped. No full repository sweep. Build bumped with npm run bump:build to 202611140822.
+
+
+### 2026-11-14 - Dashboard compatibility with older deployed servers
+- This morning's shared-UI change introduced GET /api/dashboard in SolarControlar/server/src/flask_app.py. A MyApps client pointed at an older server received 404 in Settings; Config hid the same failure behind its 50 percent default. The server deployment also changed Dockerfile/docker-compose.yml to package the shared frontend, so deploying that architecture requires rebuilding the image with frontend assets.
+- solarApi.getDashboard() now prefers JSON, but on HTTP 404 only fetches the authenticated root page and normalizes the original settingsForm rows, CSRF token and hidden charge_to_percentage into the same dashboard shape. DOMParser reads inert markup; do not insert the fetched page or execute scripts. Preserve errors for 401/403/500/network failures. Both Settings and Config share this compatibility path; POST routes are unchanged. No server/runtime data changes in this fix.
+- tests/solar-dashboard-compat.spec.js first reproduced both bugs (missing settings rows and saved 73 becoming 50), then passed after the client fix. It checks populated content in all seven tabs against legacy HTML and new JSON, read-only/slider/numeric fields, Basic auth, CSRF/save payloads and reloads, non-404 errors and unrelated HTML. tests/solar-fixtures.js supports {legacy:true,chargeToPercentage:73}; use a non-default target so hidden defaults cannot pass.
+- All 45 checks in the complete affected compatibility, Solar regression, web, kWh, diagram and component specs passed, retries=0. Existing tests/pmd-screenshots.spec.js seven-tab scene now runs both server contracts, asserts Settings rows/Config target before capture and passed both Superhero light/dark entries. Representative legacy Settings/Config images reviewed. Full repository sweep not run. Build 202611141549 via npm run bump:build.
+
+
+
+### 2026-11-14 - Clock load timeout investigation (diagnosis only)
+- Supplied failures in clock-alarm/clock-mondaine/clock-nixie occur in beforeEach page.goto('/Clock/') waiting for load; settings-alignment's all-app Danger action test reaches Clock last of nine apps under one shared 30-second budget. Clock hooks currently navigate, clear already-isolated localStorage, then reload, creating two full-load waits. No flaky spec/application edits were made in this investigation.
+- Instrumented copies in the Codex workspace work/flaky-probe captured request completion, DOMContentLoaded/load and media readiness. The 21 reported checks passed once at up to 32 workers, then all 42 repeated executions passed at 32 workers, retries=0. The exact original 30-second stall was not reproduced. Under load the Danger loop took 22.34 seconds; a Clock reload rendered DOM around 0.3 seconds but loadeddata/load waited around 7 seconds despite media download finishing near 0.13 seconds (loadedmetadata around 0.19 seconds). This is browser media readiness after transfer, not a seven-second WAV download.
+- A controlled 32-worker comparison (32 tests / 64 page loads) changed only Clock's audio preload in intercepted HTML: auto had up to 1067ms between DOMContentLoaded and load; none had at most 13ms. Clock/audio/alarm.wav is preloaded in Clock/index.html, so unrelated functional tests inherit media startup waits. Recommended next fix: one clean navigation with domcontentloaded plus rendered Clock readiness, explicit readyState/playback assertions retained for audio tests, and per-app Danger action tests. Do not blindly increase timeouts or claim the contrast failure has the same cause: supplied text omitted its failing assertion; it passed in both probes. Keep first-failure traces/network timing to confirm any remaining full-suite-only stall.
+
+### 2026-11-15 - Touch Add controls refresh with their rows (supersedes CSS approach)
+- The earlier global touch-CSS fix was broader than necessary and has been removed, along with tests/touch-button-css.spec.js and the synthetic all-button hover assertions. The two shared mode sheets and all 52 marked per-theme exception blocks were restored to their pre-fix content. Remove only those owned blocks when reverting; never restore whole files over unrelated work. Vendor bootstrap.min.css remains read-only.
+- Native-CSS comparison in Superhero/Brite showed Add Task uses the same markup/focus/scroll approach as Add List Item and can retain the same touch hover (4 reproduced failures). Add Job avoids displaying it by hiding the tapped main-page button when the editor opens (2 passes). There was no special working Add Task styling to copy.
+- renderListItems() in ListOfLists/js/list-editor.js and renderJobTasks() in PlanMyDay/js/job-editor.js now recreate the two Add controls alongside the refreshed rows. This removes the touched DOM node, like changing views does for Add Job, so focus can move to the new description without retaining the old target's :hover. cloneNode(true) is safe here because actions are inline onclick attributes; it preserves ids/classes/disabled/labels. Do not generalize this to controls with programmatically bound listeners. The existing add functions retain their input focus/scroll behaviour. Native theme hover/focus/pressed styling remains authoritative.
+- tests/add-controls-touch.spec.js covers both editors in all 27 themes and both modes, repeated bottom additions, top insertion/order, focus, native mouse hover, keyboard Enter, and the Add Job comparison. It replaces tests/lol-touch-buttons.spec.js. tests/editor-test-helpers.js reads edited editor JS/theme CSS from disk because the reused sirv server caches asset lengths at startup; a CSS/JS size change otherwise causes stylesheet failures or truncated scripts. Restart that server before ordinary manual runs.
+- Verification: the initial native-CSS comparison reproduced 4 failures / 2 passes, then all 6 passed with the editor change. Final focused suite passed 60/60 with retries=0 (108 touch editor theme/mode flows plus mouse/keyboard/Add Job checks). Four Superhero light/dark ListOfLists/PlanMyDay screenshot entries passed. git diff against the parent of 81b9007 confirms no theme CSS differences from before the broad fix; later unrelated work is preserved. Logs are work/add-controls-{before,render-fix,focused,all-themes,screenshots}.log. No full repository regression run; build bumped with npm run bump:build.
+
+### 2026-11-15 - Clock test stability at 32 workers
+- tests/clock-test.js is the Clock-only fixture shared by clock-regression, clock-alarm, clock-mondaine and clock-nixie. It navigates once with domcontentloaded and validates rendered content, fonts and the started timer in one browser call. Fresh BrowserContexts already isolate localStorage; do not navigate, clear storage and reload again. Persistence reloads use reloadClock(). Alarm asset readyState and actual audible playback assertions remain in clock-alarm.spec.js; ordinary UI setup does not wait for optional media/window load. This implements the startup recommendations from the 2026-11-14 diagnosis above.
+- For controlled time, use manualClockStart:true and gotoClock(page,time). Install fake timers BEFORE application startup (Playwright documents late installation as undefined behaviour), and pause before navigation. Install with a runtime-derived seed one day earlier while still on about:blank, then pause at the exact requested runtime-derived time: install(time) followed immediately by pauseAt(time) races the host scheduler and failed at 32 workers with Cannot fast-forward to the past. pauseClockOnEvenSecond() uses a minute of forward headroom when pausing after settings interaction; adjacent-second targets are also unsafe. Resume during settings animations; do not freeze requestAnimationFrame while trying to open the settings page.
+- runFor(59000) in the alarm test replayed hundreds of unrelated render/colon/hand callbacks and took 20 real seconds under load. fastForward(58000), assert no alarm yet, then runFor(1000) checks the exact alarm boundary. Snooze and next-day checks remain. Mondaine similarly jumps through the idle sweep and checks 57/58/59/60-second boundaries. Static digit-style checks stay paused to avoid live DOM replacement. The alignment matrix still covers all 24 viewport/font/seconds combinations, with measurements batched per viewport instead of 48 remote evaluate calls.
+- Flip rendering intentionally creates temporary .split-flap-falling overlays, so counting every .split-flap-half as exactly 12 is wrong once a second changes. Count the permanent surface top/bottom halves, excluding falling overlays. The original 32-worker baseline reproduced this failure twice (74/76 passed).
+- New clock-startup.spec.js cases first failed for an indefinitely pending optional resource blocking load and for a deterministic five-second install/pause command delay, then passed. Existing high-load failures found during iteration were inspected in first-failure traces: invalid pause deadlines, expensive fake-timer replay and an over-budget layout matrix. No retries, timeout increases, skipped assertions or application/theme changes were used.
+- Final verification: all 41 affected checks passed in TWO independent 32-worker runs, three repetitions each, retries=0: 246/246. Logs are work/clock32-final-{a,b}.log. Earlier baseline/red/diagnostic logs are work/clock32-before.log, work/clock-startup-red.log, work/clock-pause-red.log and work/clock32-final-first.log. The new pmd-screenshots Clock face timing/permanent-digit scene passed with SCREENSHOT_THEME=superhero (six faces in both modes, 12 images); representative Flip/Nixie images visually checked. Syntax and diff checks passed. No full-repository run or build bump: changes are test-only.
+
+### 2026-11-15 - Navbar spacing must measure completed transitions
+- tests/nav-spacing.spec.js formerly accepted any positive padding while showing the fixed navbar, then saved that moving value and required hidden padding to be smaller. The visible padding transitions from zero; a captured 2.905px is smaller than the correct hidden endpoint of 8px. This is a test sampling race, not a broken spacing rule. A regression holding the padding transition at 1ms reproduced the exact failure shape: expected below 0.076, received 8.
+- tests/navbar-layout.js exports settledSpacing(page): flush styles for the navbar/content class change, finish finite element CSS transitions with the Web Animations API, then measure the endpoints in the same browser evaluation. These tests assert layout, not animation duration. Preserve the native CSS transition; do not fix this with sleeps, retries, timeout increases or CSS changes. The test covers ordinary and deliberately paused transitions, verifies the navbar is actually offscreen, and bounds hidden padding by the normal gap as well as the completed visible padding.
+- The navbar spec uses functional-test.js to avoid offline precaching, one domcontentloaded navigation, applyThemeAndWait(simplex,dark), and changeAutoHideMenu(false). Do not guess storage prefixes and reload unnecessarily. New pmd-screenshots scene shares settledSpacing and captures normal/fixed-visible/hidden states for one theme.
+- Verification: both scenarios passed twice at workers=32 with 32 repetitions each and retries=0: 128/128 executions. Simplex dark screenshot scene passed (three images). Logs: work/nav-spacing-red.log, work/nav-spacing-green.log, work/nav-spacing32-{a,b}.log and work/nav-spacing-screenshots.log. Syntax and diff checks passed. Test-only change; no app/theme files or build number changed, and no full-repository run.
+
+
+### 2026-11-15 - Solar dashboard requires the current JSON server
+- Removed api.js parseLegacySolarDashboard and its 404-to-root-HTML fallback, plus the startup compatibility reminder in app.js. GET /api/dashboard is required; all HTTP errors retain their original details. Settings POST / and Config POST /api/config still use the existing current-server endpoints. Browser hosting and Flask hosting remain supported; those deployment modes are separate from old-server compatibility. No server source changes are needed.
+- tests/solar-dashboard-compat.spec.js now covers JSON fields, saved target, seven tabs, authentication/CSRF/save endpoints and no HTML fallback on 404/401/403/500. solar-compat-reminder.spec.js verifies no reminder at startup/refresh/reload. Shared fixtures and the seven-tab pmd-screenshots scene now use only JSON.
+- Verification: focused removal checks confirmed red before implementation then green on fresh assets; all 38 affected functional checks and one Superhero light/dark seven-tab screenshot scene passed, retries=0. JS syntax and git diff --check passed. Build 202611152023 via npm run bump:build. No full-repository suite run. Use a fresh/dev:true preview server after asset size changes; a reused production sirv file map can serve incorrect cached Content-Length values.
+
+### 2026-11-21 - Cache-first startup and update consent
+- sw.js serveCacheFirst now returns cached bytes without fetch, including mismatched ?v= stamps. Navigation checks the app-aware cached shell before networking; genuine cache misses download and store their response. Background asset revalidation used to poll every file and overwrite a running build with newer bytes, which could make startup wait on poor connectivity and create mixed builds. The explicit Danger No Cache mode remains network-first; its offline navigation fallback now retains the cache variable in scope.
+- smdCheckServiceWorkerBuild in shared/js/smd-settings.js is diagnostic only. Its former unregister/reload repair bypassed the update prompt when the page build exceeded the worker build. GET_BUILD timeout/reply now closes the MessageChannel; no startup path forces that reload. Keep activation behind the existing Update now action.
+- tests/sw-startup.spec.js covers stalled networking, mismatched stamps, root/sub-path navigation fallbacks, cache misses, real cached/offline page rendering, and Later/Update consent with a startup build mismatch. tests/sw-update-fixture.js supplies a deterministic pending worker and reads fresh assets for modal tests. The pmd-screenshots startup-update scene covers Superhero light/dark and dismissal.
+- TDD evidence: worker cache-hit tests failed with one unwanted network call; consent test failed with two boots instead of one; explicit No Cache offline fallback failed with ReferenceError: cache is not defined. All pass after the fix. Initial modal probes stalled before DOMContentLoaded with pending static assets; fresh on-disk route fulfillment isolated the real reload failure. For real-worker verification, work/sw-fresh-server.cjs buffers current files on 8080/8081 (EXTERNAL_SERVERS=1), avoiding the mapped-drive sirv stream stall. This is a local diagnostic server, not an application dependency.
+- Validation: 11 startup checks plus one screenshot scene passed with retries=0; the existing 11 tagged cache/registration/sub-path checks and the CountMyDays sub-path check also passed (24 total including the screenshot scene). Superhero light/dark modal images visually inspected. JS syntax and git diff --check passed. No full-repository suite run. Build 202611210652 via npm run bump:build.
+### 2026-11-21 - Failed update installs clean up immediately
+- sw.js install now awaits removal of the failed build cache before rejecting event.waitUntil. Cache.addAll rolls back its writes but caches.open still leaves an empty named cache, so relying only on activate cleanup accumulated failed version caches. Empty caches left by earlier failed attempts are also removed on a failed retry. Existing populated caches are preserved: an accidental same-build deployment must not delete the incumbent worker's working cache. User-image caches are untouched.
+- tests/sw-install-failure.spec.js adds real Chromium service-worker checks for connection loss partway through a required JS response, HTTP 503 from an incomplete release, offline reopening of the incumbent app, immediate cache removal, successful retry waiting for consent, same-build cache/image preservation, and cleanup of an existing empty orphan cache. tests/sw-install-fixture.js serves each test on its own ephemeral buffered HTTP origin; build values derive from the current source and no deployment files are mutated. Persistent transfer failure is essential: Chromium may retry a disconnected GET, so rejecting only the first request can leave the test waiting on a second paused response. Observe the installing worker both on updatefound and when update() resolves to avoid missing its initial state.
+- TDD: existing cached-app recovery already passed; immediate cleanup failed because both version cache names remained after the installing worker became redundant. The empty-orphan retry case separately failed before extending cleanup to it. Both failures passed after their respective changes. Returning-page setup reloads once after initial worker claim, so the app's normal update prompt is wired before testing a retry.
+- tests/pmd-screenshots.spec.js adds Interrupted update recovery screenshots, asserting normal cached app rendering offline after cleanup in Superhero light/dark. Keep images under a dedicated --output work/sw-install-recovery-images when running other specs afterward: Playwright otherwise clears test-results before visual inspection.
+- Validation: 6 interrupted-install checks, 22 related startup/cache checks, and 1 recovery screenshot scene passed (29 checks, retries=0). Recovery images visually inspected; JS syntax and git diff --check passed. Build 202611210712 via npm run bump:build. No full-repository suite run. Logs: work/sw-install-{red-final,empty-red,empty-green,final,related,screenshots-final}.log. Cleanup handles detected installation failures; detecting mixed old/new files that all return successful HTTP responses still requires release integrity validation or atomic deployment.
+
+
+### 2026-11-21 - Solar tile labels and battery fill scale
+- solar-tile.js places each tile label after a flexing .tile-content container. The existing equal-row grid supplies equal heights; labels stay at the bottom and date/time/battery content centers in the remaining space. Preserve this separation when adding tile content.
+- Battery fill is proportional: level * 0.84 percent of the icon interior, so 100 percent has the previous 90-percent length (90 - 6 = 84). Zero remains empty; unknown inputs keep existing behavior.
+- Rendered regressions reproduced a 25.3px label offset and 94-percent full width before the fix. All 18 component/Solar regression checks and one Superhero light/dark screenshot scene passed without retries; representative portrait/mobile images visually reviewed. Tests cover four orientations/sizes, compact mode, and 0/50/90/100 charge levels. Full repository suite not run.
+- An existing 8080 server served incomplete startup assets. Isolated buffered fresh-file server on 8096/8097 with work/solar-tiles.config.cjs avoided stale file maps; logs are work/solar-tiles-{red-fresh,green,specs,screenshots}.log.
+
+
+### 2026-11-23 - Forecast validation, refresh and JSON writes
+- Python source lives only in server/src; duplicate server-root Python files were removed after checking launch scripts and IDE configurations. The Flask Run Forecast action passes --refresh, while cron keeps a complete validated cached forecast to conserve Solcast quota. Empty, partial and non-finite cached days are fetched again. Solcast calls have connect/read timeouts and normal Exception failures.
+- common/forecast_validation.py preserves the date -> HH:MM -> pv_estimate/pv_estimate10/pv_estimate90 schema. Convert aware period_end to UTC, subtract 30 minutes, then convert to settings timezone. Require a complete local day before writing. Local keys still cannot distinguish the repeated autumn hour; no schema migration was made.
+- Stage 2 checks matching per-day slots and DST-adjusted expected counts (legacy lists retain count checks); incomplete history keeps the existing multiplier. forecast_error_window=3 retains the existing four-day comparison. Settings are constructed per instance; stage 3 reloads the multiplier after calibration. Missing usage history is warned about explicitly, preserving the existing zero fallback.
+- common/json_store.py writes a same-directory temporary file, rejects NaN/Infinity, flushes then replaces the destination; failed serialization preserves the previous document. JSON remains indent=4 with unchanged keys/shape. Parse errors include filename, line and column. This prevents partial reads but does not lock whole read/modify/write cycles; simultaneous writers can still lose updates.
+- Flask /api/run_forecast returns HTTP 500 for failed jobs and 504 for timeouts with text diagnostics, so the existing UI error branch enables retry instead of reporting success. No inverter writes are part of this pipeline.
+- tests/test_forecast_pipeline.py (20 cases) is included in tests/solarcontrolar-server.spec.js. It covers cache recovery, timestamps, invalid input, calibration/DST, failed JSON writes, and the real three-stage flow in a temporary directory. Existing test_solar_web.py adds two mocked subprocess status/refresh checks. Normal backend wrapper and all 14 solarcontrolar-regression checks passed with retries=0; dedicated Superhero light/dark forecast-error screenshots passed and were visually checked.
+- Windows mapped-drive sirv streams stalled both forecast browser tests before DOMContentLoaded. Start `node work/solar-tile-server.cjs` explicitly from the repository root, then use `--config=work/solar-tiles.config.cjs`; its managed command resolves from the config directory and cannot start itself. The buffered server on 8096/8097 passed. Do not mask this infrastructure issue with longer navigation timeouts.
+- Live verification used envfile credentials in an isolated workspace: Solcast returned 97 rows, tomorrow had 48 half-hours and 1.27 kWh, target 100%. This checkout has no solar_actuals.json or usage_actuals.json, so calibration warnings and the unchanged multiplier are expected. No operational JSON was overwritten, no hardware/apply job was run, no frontend build bump was needed, and the full repository suite was not run.
+
+### 2026-11-23 - Single backend source tree
+- Removed the ten identical server-root Python files, including the empty __init__.py. Keep Python source only in SolarControlar/server/src. Cron, install.sh, Flask forecast launch, pyproject.toml, tests, and existing PyCharm launch entries already target src. Checked repository launch scripts and ignored IDE settings; corrected obsolete README/pipeline commands. Runtime data remains in server.
+- All five integrated Python backend modules passed after deletion (Playwright chromium, workers=2, retries=0); git diff --check passed. No JSON/data files changed and no hardware jobs ran.

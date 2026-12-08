@@ -12,7 +12,7 @@ const path = require("path");
 
 const APPS = [
   "Launch", "PlanMyDay", "CountMyDays", "ListOfLists", "QRLinks",
-  "SolarControlar", "FreeFormOX", "MyHID", "Storyboard"
+  "SolarControlar", "FreeFormOX", "MyHID", "Storyboard", "Clock", "SlideShow", "BigText", "Quote"
 ];
 
 // A controllable stand-in for the real WCO API. visible=true makes the shared
@@ -59,6 +59,8 @@ test.describe("Window Controls Overlay", () => {
       const cs = getComputedStyle(nav);
       const navRect = nav.getBoundingClientRect();
       return {
+        paddingTop: cs.paddingTop,
+        flexWrap: cs.flexWrap,
         position: cs.position,
         height: Math.round(navRect.height),
         top: Math.round(navRect.top),
@@ -66,6 +68,8 @@ test.describe("Window Controls Overlay", () => {
         areaTop: Math.round(area.getBoundingClientRect().top)
       };
     });
+    expect(geom.paddingTop).toBe("0px");
+    expect(geom.flexWrap).toBe("nowrap");
     expect(geom.position).toBe("fixed");
     expect(geom.height).toBe(33);
     expect(geom.top).toBe(0);
@@ -85,8 +89,14 @@ test.describe("Window Controls Overlay", () => {
     await page.locator("#btnMainMenu").click();
     await expect(page.locator("#mainNav .dropdown-menu").first()).toBeVisible();
 
-    // Auto-hide is irrelevant in the title bar: hideNav may add the class, but
-    // the WCO rule pins the transform so the nav cannot slide away.
+    // An expanded hamburger prevents auto-hide, including in the title bar.
+    await page.evaluate(() => hideNav());
+    await expect(page.locator("#mainNav")).not.toHaveClass(/nav-hidden/);
+    await expect(page.locator("#mainNav .dropdown-menu").first()).toBeVisible();
+
+    // Once closed, hideNav can add the class; WCO still pins the nav in place.
+    await page.locator("#btnMainMenu").click();
+    await expect(page.locator("#mainNav .dropdown-menu").first()).toBeHidden();
     await page.evaluate(() => hideNav());
     await expect(page.locator("#mainNav")).toHaveClass(/nav-hidden/);
     expect(await page.evaluate(() =>

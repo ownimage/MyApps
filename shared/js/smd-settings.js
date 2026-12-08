@@ -345,7 +345,7 @@ function injectSettingsLayout() {
     #mainNav { padding-top: env(safe-area-inset-top, 0); }
     body.auto-hide-menu #mainNav { position: fixed; top: 0; left: 0; right: 0; z-index: 1030; transition: transform 0.3s ease; }
     body.auto-hide-menu #mainNav.nav-hidden { transform: translateY(-100%); }
-    body.auto-hide-menu .container-fluid { padding-top: calc(60px + env(safe-area-inset-top, 0)); transition: padding-top 0.3s ease; }
+    body.auto-hide-menu .container-fluid { padding-top: calc(60px + var(--smd-nav-content-gap, 1rem) + env(safe-area-inset-top, 0)); transition: padding-top 0.3s ease; }
     body.auto-hide-menu #mainNav.nav-hidden ~ .container-fluid { padding-top: calc(0.5rem + env(safe-area-inset-top, 0)); }
     #mainNav.nav-inactive { pointer-events: none; }
     #settingsPage .smd-page-body { scrollbar-width: none; -ms-overflow-style: none; }
@@ -365,9 +365,9 @@ function injectSettingsLayout() {
       right: auto;
       width: env(titlebar-area-width, 100%);
       height: env(titlebar-area-height, 33px);
-      padding: 0 0.5rem;
+      padding: 0 0.5rem !important; /* Override shell px/py utilities. */
       align-items: center;
-      flex-wrap: nowrap;
+      flex-wrap: nowrap !important; /* Override shell flex-wrap utility. */
       transform: none !important;
       transition: none;
       z-index: 1039;
@@ -408,36 +408,13 @@ function showNav() {
   if (nav) nav.classList.remove("nav-hidden");
 }
 
-// Close the hamburger dropdown if it is open. The dropdown is a child of
-// #mainNav but is TALLER than the nav (the menu is ~340px, the nav ~65px), so
-// translating the nav up with .nav-hidden only shifts the menu part-way off
-// screen - the button vanishes while the menu lingers over the page. So when the
-// nav auto-hides, close the dropdown explicitly.
-function closeMainNavDropdown() {
-  const btn = document.getElementById("btnMainMenu");
-  if (!btn) return;
-  const menu = btn.parentElement ? btn.parentElement.querySelector(".dropdown-menu") : null;
-  if (!menu || !menu.classList.contains("show")) return;
-  const Dropdown = window.bootstrap && window.bootstrap.Dropdown;
-  const instance = Dropdown && Dropdown.getInstance ? Dropdown.getInstance(btn) : null;
-  if (instance) {
-    instance.hide();
-    return;
-  }
-  // Fallback when the Bootstrap Dropdown API is unavailable.
-  menu.classList.remove("show");
-  btn.setAttribute("aria-expanded", "false");
-  const wrap = btn.closest(".dropdown");
-  if (wrap) wrap.classList.remove("show");
-}
-
 function hideNav() {
   const nav = document.getElementById("mainNav");
   if (!nav) return;
+  if (nav.querySelector(".dropdown-menu.show")) return;
   // Any open <smd-page> means the user is inside an editor/wizard: keep the nav.
   const anyPageOpen = typeof document.querySelector === "function" && document.querySelector("smd-page:not(.d-none)");
   if (!anyPageOpen) {
-    closeMainNavDropdown();
     nav.classList.add("nav-hidden");
     autoHideCooldown = true;
     setTimeout(() => { autoHideCooldown = false; }, 600);
@@ -456,12 +433,18 @@ function resetAutoHideTimer() {
 let autoHideEventsBound = false;
 const autoHideEvents = ["pointerdown", "pointerup", "touchstart", "click", "mousedown"];
 
+function resetMainMenuAutoHide(event) {
+  if (event.target && event.target.id === "btnMainMenu") resetAutoHideTimer();
+}
+
 function bindAutoHideEvents() {
   if (autoHideEventsBound) return;
   autoHideEvents.forEach(evt => {
     document.addEventListener(evt, resetAutoHideTimer, { passive: true });
     document.body.addEventListener(evt, resetAutoHideTimer, { passive: true });
   });
+  document.addEventListener("shown.bs.dropdown", resetMainMenuAutoHide);
+  document.addEventListener("hidden.bs.dropdown", resetMainMenuAutoHide);
   window.addEventListener("scroll", resetAutoHideTimer, { passive: true });
   autoHideEventsBound = true;
 }
@@ -472,6 +455,8 @@ function unbindAutoHideEvents() {
     document.removeEventListener(evt, resetAutoHideTimer);
     document.body.removeEventListener(evt, resetAutoHideTimer);
   });
+  document.removeEventListener("shown.bs.dropdown", resetMainMenuAutoHide);
+  document.removeEventListener("hidden.bs.dropdown", resetMainMenuAutoHide);
   window.removeEventListener("scroll", resetAutoHideTimer);
   autoHideEventsBound = false;
 }
@@ -562,12 +547,9 @@ function smdRegisterServiceWorker(path) {
   });
 }
 
-// Ask the worker which build it is, and compare it with the build this page is
-// running. The worker mirrors the number inline, so a page that is NEWER than
-// its worker means the two files drifted (someone bumped build-number.js
-// without sw.js). Nothing would ever replace that worker, because its bytes no
-// longer change, so re-register once and reload to get the current sw.js.
-// Guarded by a per-build localStorage flag so it can never loop.
+// Diagnose build mismatches without replacing the running app. Background
+// reg.update() checks surface a waiting worker through the normal consent modal.
+// Unregistering/reloading here bypasses that modal and can interrupt startup.
 function smdCheckServiceWorkerBuild(reg) {
   return new Promise(function(resolve) {
     var pageBuild = (typeof BUILD_NUMBER !== "undefined" ? String(BUILD_NUMBER) : "");
@@ -578,26 +560,21 @@ function smdCheckServiceWorkerBuild(reg) {
     function finish(value) {
       if (settled) return;
       settled = true;
+      clearTimeout(timeout);
+      channel.port1.close();
+      channel.port2.close();
       resolve(value);
     }
-    setTimeout(function() { finish(null); }, 1000);
+    var timeout = setTimeout(function() { finish(null); }, 1000);
     channel.port1.onmessage = function(event) {
+      if (settled) return;
       var data = event.data || {};
       var workerBuild = data.type === "BUILD" ? String(data.build || "") : "";
       if (!workerBuild || workerBuild === pageBuild) return finish(workerBuild);
       var drifted = Number(workerBuild) < Number(pageBuild);
       console.warn("Service worker is on build " + workerBuild + " but this page is on " + pageBuild +
-        (drifted ? " — repairing the registration." : " — an update is pending."));
+        (drifted ? " - waiting for an update with user consent." : " - an update is pending."));
       finish(workerBuild);
-      if (!drifted) return;
-      var flag = "smdSwDriftReloadedFor";
-      var already = "";
-      try { already = localStorage.getItem(flag) || ""; } catch (e) {}
-      if (already === pageBuild) return;
-      try { localStorage.setItem(flag, pageBuild); } catch (e) {}
-      Promise.resolve(reg.unregister && reg.unregister()).then(function() {
-        window.location.reload();
-      }, function() { window.location.reload(); });
     };
     try {
       worker.postMessage({ type: "GET_BUILD" }, [channel.port2]);

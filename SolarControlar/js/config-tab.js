@@ -1,5 +1,4 @@
-// SolarControlar — Config tab: edit charge_to_percentage. Mirrors the Flask
-// app's "Config" tab.
+// SolarControlar - Config tab: edit charge_to_percentage from the JSON dashboard API.
 
 var _configData = null;
 
@@ -8,7 +7,7 @@ function renderConfigTab() {
   if (!container) return;
 
   if (!_configData) {
-    container.innerHTML = '<p class="loading text-secondary fst-italic mb-0">Loading config...</p>';
+    container.innerHTML = '<p class="loading text-body fst-italic mb-0">Loading config...</p>';
     loadConfigData();
     return;
   }
@@ -32,8 +31,8 @@ function renderConfigTab() {
                 '<input type="hidden" name="charge_to_percentage" id="configHidden" value="' + val + '">' +
               '</td>' +
               '<td>' +
-                '<span class="access-badge badge rounded-pill text-bg-success badge-rw">Read/Write</span>' +
-                '<span class="was-text d-none text-danger small"> Was: <strong class="was-val"></strong>%</span>' +
+                '<span class="access-badge badge rounded-pill text-bg-primary badge-rw">Read/Write</span>' +
+                '<span class="was-text d-none text-body small"> Was: <strong class="was-val"></strong>%</span>' +
               '</td>' +
               '<td>Target battery percentage for overnight charging (applied between 02:00-05:00)</td>' +
             '</tr>' +
@@ -41,7 +40,7 @@ function renderConfigTab() {
         '</table>' +
       '</div>' +
       '<div class="actions d-flex justify-content-end mt-3">' +
-        '<button type="submit" class="btn btn-primary btn-sm">Save Changes</button>' +
+        '<smd-button variant="primary" size="small">Save Changes</smd-button>' +
       '</div>' +
     '</form>';
 
@@ -50,22 +49,9 @@ function renderConfigTab() {
 
 function loadConfigData() {
   if (_configData) return renderConfigTab();
-  var base = getFlaskUrl().replace(/\/+$/, "");
-  fetch(base + "/", solarApi._withAuth({ credentials: "same-origin" }))
-    .then(function (resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.text();
-    })
-    .then(function (html) {
-      var doc = new DOMParser().parseFromString(html, "text/html");
-      var val = 50;
-      var hidden = doc.querySelector('#hidden-charge_to_percentage') ||
-                   doc.querySelector('input[name="charge_to_percentage"][type="hidden"]');
-      if (hidden && hidden.value !== "") {
-        var parsed = parseFloat(hidden.value);
-        if (!isNaN(parsed)) val = parsed;
-      }
-      _configData = { charge_to_percentage: val };
+  solarApi.getDashboard()
+    .then(function (data) {
+      _configData = data.config;
       renderConfigTab();
     })
     .catch(function () {
@@ -124,12 +110,12 @@ function wireConfigChangeDetection() {
     var current = hiddenInput ? hiddenInput.value : null;
     if (current === null) return;
     if (current != original) {
-      badge.className = "access-badge badge rounded-pill text-bg-warning badge-changed";
+      badge.className = "access-badge badge rounded-pill bg-warning-subtle text-warning-emphasis badge-changed";
       badge.textContent = "Changed";
       wasText.classList.remove("d-none");
       wasText.classList.add("d-inline");
     } else {
-      badge.className = "access-badge badge rounded-pill text-bg-success badge-rw";
+      badge.className = "access-badge badge rounded-pill text-bg-primary badge-rw";
       badge.textContent = "Read/Write";
       wasText.classList.add("d-none");
       wasText.classList.remove("d-inline");

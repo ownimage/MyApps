@@ -18,9 +18,8 @@
 // only update signal is a BYTE change in this file, so the number has to sit
 // inline and change with every bump; importScripts files are NOT part of that
 // comparison. If the two ever DO drift, the page notices at runtime
-// (GET_BUILD) and re-registers, so the drift self-heals instead of pinning
-// users to a build the worker will never replace.
-const BUILD_NUMBER = "202610272048";
+// (GET_BUILD) and reports it. Updating still requires user consent.
+const BUILD_NUMBER = "202612081239";
 
 const CACHE = "myapps-" + BUILD_NUMBER;
 
@@ -91,6 +90,9 @@ const TRANSPARENT_GIF_RESPONSE = new Response(TRANSPARENT_GIF, {
 
 // ---- Shared library assets (used by every app) ----
 const SHARED_ASSETS = [
+  "shared/js/smd-quotes.js",
+  "shared/js/components/smd-quote.js",
+  "shared/js/components/smd-big-text.js",
   "shared/sampleImages.json",
   "onedrive-callback.html",
   "shared/css/styles.css",
@@ -242,6 +244,10 @@ const SHARED_ASSETS = [
   "shared/vendor/fontawesome/webfonts/fa-brands-400.woff2",
   "shared/vendor/fontawesome-icons.json",
   "shared/css/fonts/fonts.css",
+  "shared/css/fonts/AtkinsonHyperlegibleNext-Variable.ttf",
+  "shared/css/fonts/AtkinsonHyperlegibleNext-Italic-Variable.ttf",
+  "shared/css/fonts/AtkinsonHyperlegibleNext-OFL.txt",
+  "shared/css/fonts/AtkinsonHyperlegibleNext-SOURCE.md",
   "shared/css/fonts/4iCs6KVjbNBYlgoKcQ72j00.woff2",
   "shared/css/fonts/4iCs6KVjbNBYlgoKcg72j00.woff2",
   "shared/css/fonts/4iCs6KVjbNBYlgoKcw72j00.woff2",
@@ -388,8 +394,10 @@ const SHARED_ASSETS = [
   "shared/js/components/smd-image-select.js",
   "shared/js/components/smd-image-editor.js",
   "shared/js/components/smd-image-picker.js",
+  "shared/js/components/smd-input.js",
   "shared/js/components/smd-select.js",
   "shared/js/components/smd-color-picker.js",
+  "shared/js/components/smd-slider.js",
   "shared/js/components/smd-theme.js",
     "shared/js/components/smd-checkbox.js",
   "shared/js/components/smd-draghandle.js",
@@ -424,6 +432,12 @@ const SHARED_ASSETS = [
 // ---- Per-app shells ----
 // Key = folder prefix (as it appears in URLs, relative to the repo root).
 const APPS = {
+  "Quote/": ["Quote/", "Quote/index.html", "Quote/manifest.json", "Quote/icon.svg", "Quote/icon-192.png", "Quote/icon-512.png", "Quote/css/quote.css", "Quote/js/app.js", "Quote/quotes.json"],
+  "BigText/": [
+    "BigText/", "BigText/index.html", "BigText/manifest.json",
+    "BigText/icon.svg", "BigText/icon-192.png", "BigText/icon-512.png",
+    "BigText/css/bigtext.css", "BigText/js/app.js"
+  ],
   "PlanMyDay/": [
     "PlanMyDay/",
     "PlanMyDay/index.html",
@@ -517,7 +531,13 @@ const APPS = {
     "SolarControlar/js/config-tab.js",
     "SolarControlar/js/forecast-tab.js",
     "SolarControlar/js/graph-tab.js",
-    "SolarControlar/js/components/solar-top-tiles.js"
+    "SolarControlar/js/kwh-tab.js",
+    "SolarControlar/js/components/solar-tile.js",
+    "SolarControlar/js/components/solar-date-tile.js",
+    "SolarControlar/js/components/solar-time-tile.js",
+    "SolarControlar/js/components/solar-battery-tile.js",
+    "SolarControlar/js/components/solar-tiles.js",
+    "SolarControlar/js/components/solar-diagram.js"
   ],
   "MyHID/": [
     "MyHID/",
@@ -605,6 +625,31 @@ const APPS = {
     "Storyboard/js/sticker-library.js",
     "Storyboard/js/background-library.js",
     "Storyboard/js/app.js"
+  ],
+  "SlideShow/": [
+    "SlideShow/", "SlideShow/index.html", "SlideShow/manifest.json",
+    "SlideShow/icon.svg", "SlideShow/icon-192.png", "SlideShow/icon-512.png",
+    "SlideShow/css/slideshow.css", "SlideShow/js/app.js"
+  ],
+  "Clock/": [
+    "Clock/",
+    "Clock/index.html",
+    "Clock/manifest.json",
+    "Clock/icon.svg",
+    "Clock/css/clock.css",
+    "Clock/css/nixie.css",
+    "Clock/fonts/DSEG7Modern-Regular.woff2",
+    "Clock/fonts/DSEG-LICENSE.txt",
+    "Clock/vendor/SPLITFLAP-MIT.txt",
+    "Clock/js/app.js",
+    "Clock/js/mondaine.js",
+    "Clock/js/nixie.js",
+    "Clock/fonts/Inter.ttf",
+    "Clock/fonts/Inter-OFL.txt",
+    "Clock/fonts/LondonTube.ttf",
+    "Clock/fonts/LondonTube-LICENSE.txt",
+    "Clock/js/alarm.js",
+    "Clock/audio/alarm.wav"
   ]
 };
 
@@ -628,7 +673,22 @@ function appIndexFor(pathname) {
 
 self.addEventListener("install", event => {
   event.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(PRECACHE_URLS))
+    (async function() {
+      // A failed addAll rolls back its entries but leaves caches.open's empty
+      // container behind. Remove this attempt's cache before install rejects.
+      // Preserve an existing populated cache: it may belong to the active
+      // worker after an accidental same-build deployment. Empty orphan caches
+      // left by an earlier failed attempt are safe to remove as well.
+      let preserveCache = await caches.has(CACHE);
+      try {
+        const cache = await caches.open(CACHE);
+        if (preserveCache) preserveCache = (await cache.keys()).length > 0;
+        await cache.addAll(PRECACHE_URLS);
+      } catch (error) {
+        if (!preserveCache) await caches.delete(CACHE);
+        throw error;
+      }
+    })()
   );
   // Do NOT skipWaiting() here: activation is user-driven via the SKIP_WAITING
   // message from the page's "Update available" prompt.
@@ -666,24 +726,23 @@ self.addEventListener("activate", event => {
   );
 });
 
-// Default: serve the precached bytes and revalidate in the background. A
-// `?v=` stamp this worker does not recognise is a NEWER build's asset, so serve
-// it from the network instead of pinning the old bytes.
-function serveCacheFirst(req, url) {
-  return caches.open(CACHE).then(cache => cache.match(url.pathname, { ignoreSearch: true }).then(cached => {
-    const network = fetch(req).then(response => {
-      if (response && response.status === 200) {
-        cache.put(url.pathname, response.clone());
-      }
-      return response;
-    }).catch(() => {
-      if (req.mode === "navigate") return cache.match(appIndexFor(url.pathname));
-      return cached;
-    });
-    const stamp = url.searchParams.get("v");
-    if (stamp && stamp !== BUILD_NUMBER) return network;
-    return cached || network;
-  }));
+// Keep this build's cached bytes immutable until the user accepts a new worker.
+// A cache hit never starts a network request, even for a different ?v= stamp.
+async function serveCacheFirst(req, url) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(url.pathname, { ignoreSearch: true });
+  if (cached) return cached;
+  if (req.mode === "navigate") {
+    const shell = await cache.match(appIndexFor(url.pathname));
+    if (shell) return shell;
+  }
+  // Only genuine cache misses need a download. Store it before completing so
+  // the next read is available offline as well.
+  const response = await fetch(req);
+  if (response && response.status === 200) {
+    await cache.put(url.pathname, response.clone()).catch(() => {});
+  }
+  return response;
 }
 
 // "No Cache" mode: the page asked for whatever is on disk right now, so the
@@ -698,10 +757,10 @@ function serveNetworkFirst(req, url) {
       .catch(() => {})
       .then(() => response);
   }).catch(() => {
-    return caches.open(CACHE).then(cache => cache.match(url.pathname, { ignoreSearch: true })).then(cached => {
+    return caches.open(CACHE).then(cache => cache.match(url.pathname, { ignoreSearch: true }).then(cached => {
       if (req.mode === "navigate") return cached || cache.match(appIndexFor(url.pathname));
       return cached;
-    });
+    }));
   });
 }
 

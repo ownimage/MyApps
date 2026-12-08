@@ -46,8 +46,8 @@
       <ul class="dropdown-menu">
         <li><a class="dropdown-item" onclick="openSettings()">Settings</a></li>
         <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item" href="../">Launch</a></li>
-        <li><hr class="dropdown-divider"></li>
+        <li data-solar-myapps><a class="dropdown-item" href="../">Launch</a></li>
+        <li data-solar-myapps><hr class="dropdown-divider"></li>
         <li><a class="dropdown-item" onclick="refreshData()">Refresh Data</a></li>
       </ul>
     </div>
@@ -60,11 +60,8 @@
     <!-- FLASH MESSAGES -->
     <div id="flashContainer" aria-live="polite"></div>
 
-    <!-- TOP TILES (date, time, battery) -->
-    <solar-top-tiles id="topTiles" class="d-block"></solar-top-tiles>
-
     <!-- MAIN TABS (panels owned by the shared smd-tabs component) -->
-    <smd-tabs id="mainTabs" wrap padding="small"></smd-tabs>
+    <smd-tabs id="mainTabs" wrap narrow padding="small"></smd-tabs>
 
     <!-- SETTINGS PAGE (smd-page overlay for the full settings) -->
     <smd-page id="settingsPage" class="d-none"></smd-page>
@@ -74,25 +71,25 @@
 
         <!-- General -->
         <section class="smd-settings-tab" data-tab="General" data-tab-id="general-tab">
-          <div class="row mb-4 align-items-center col-md-8 mt-3">
+          <div data-solar-myapps class="row mb-4 align-items-center col-md-8 mt-3">
             <div class="col-4 text-end"><label class="form-label mb-0">Flask URL</label></div>
             <div class="col-8">
-              <input type="text" id="flaskUrlInput" class="form-control" placeholder="/solar" oninput="updateFlaskUrl(this.value)">
+              <smd-input type="text" input-id="flaskUrlInput" class="form-control" placeholder="/solar" oninput="updateFlaskUrl(this.value)"></smd-input>
               <div class="form-text">Base URL of the Flask server (e.g. /solar, http://localhost:5000/solar or your https endpoint)</div>
             </div>
           </div>
 
-          <div class="row mb-4 align-items-center col-md-8">
+          <div data-solar-myapps class="row mb-4 align-items-center col-md-8">
             <div class="col-4 text-end"><label class="form-label mb-0">Flask username</label></div>
             <div class="col-8">
-              <input type="text" id="flaskUserInput" class="form-control" autocomplete="username" placeholder="Optional basic-auth user" oninput="updateFlaskUser(this.value)">
+              <smd-input type="text" input-id="flaskUserInput" class="form-control" autocomplete="username" placeholder="Optional basic-auth user" oninput="updateFlaskUser(this.value)"></smd-input>
             </div>
           </div>
 
-          <div class="row mb-4 align-items-center col-md-8">
+          <div data-solar-myapps class="row mb-4 align-items-center col-md-8">
             <div class="col-4 text-end"><label class="form-label mb-0">Flask password</label></div>
             <div class="col-8">
-              <input type="password" id="flaskPassInput" class="form-control" autocomplete="current-password" placeholder="Optional basic-auth password" oninput="updateFlaskPass(this.value)">
+              <smd-input type="password" input-id="flaskPassInput" class="form-control" autocomplete="current-password" placeholder="Optional basic-auth password" oninput="updateFlaskPass(this.value)"></smd-input>
             </div>
           </div>
 
@@ -218,6 +215,7 @@
 
   <script>
   document.write('<script src="../shared/js/library.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="../shared/js/components/smd-input.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/components/smd-button.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/components/smd-image.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/components/smd-modal.js?v=' + BUILD_NUMBER + '"><\/script>');
@@ -229,7 +227,12 @@
   document.write('<script src="../shared/js/components/smd-badge.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/components/smd-qrcode.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/components/smd-fontawesome-credit.js?v=' + BUILD_NUMBER + '"><\/script>');
-  document.write('<script src="js/components/solar-top-tiles.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-tile.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-date-tile.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-time-tile.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-battery-tile.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-tiles.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/components/solar-diagram.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/smd-app.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/smd-settings.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="../shared/js/smd-apps.js?v=' + BUILD_NUMBER + '"><\/script>');
@@ -244,11 +247,12 @@
   document.write('<script src="js/config-tab.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="js/forecast-tab.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="js/graph-tab.js?v=' + BUILD_NUMBER + '"><\/script>');
+  document.write('<script src="js/kwh-tab.js?v=' + BUILD_NUMBER + '"><\/script>');
   document.write('<script src="js/app.js?v=' + BUILD_NUMBER + '"><\/script>');
   </script>
 
 <script>
-  if ("serviceWorker" in navigator) {
+  if (!isSolarServerMode() && "serviceWorker" in navigator) {
     var __updatePrompted = false;
     var __applyingUpdate = false;
     var __dismissedUpdate = "";

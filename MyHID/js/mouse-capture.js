@@ -108,9 +108,9 @@ function buildMouseCapturePage(page) {
     '<div class="mb-3">' +
       '<label class="form-label" for="mouseCaptureUrlInput">Capture panel address</label>' +
       '<div class="d-flex gap-2 align-items-stretch flex-wrap myhid-capture-row">' +
-        '<input type="text" id="mouseCaptureUrlInput" class="form-control flex-grow-1" ' +
+        '<smd-input type="text" input-id="mouseCaptureUrlInput" class="form-control flex-grow-1" ' +
           'placeholder="https://something.trycloudflare.com/?t=..." ' +
-          'autocapitalize="off" autocomplete="off" spellcheck="false">' +
+          'autocapitalize="off" autocomplete="off" spellcheck="false"></smd-input>' +
         '<smd-button id="btnHidScan" variant="secondary" size="small" icon="fa-solid fa-qrcode">Scan QR</smd-button>' +
         '<smd-button id="btnHidSave" variant="primary" size="small">Save</smd-button>' +
       '</div>' +
@@ -170,8 +170,8 @@ function mouseCaptureConfigHtml() {
       '<div class="col-4 text-end pt-2"><label class="form-label mb-0" for="mouseCaptureUdp">Server (UDP)</label></div>' +
       '<div class="col-8">' +
         '<div class="d-flex gap-2 align-items-stretch flex-wrap myhid-capture-row">' +
-          '<input type="text" id="mouseCaptureUdp" class="form-control flex-grow-1" placeholder="192.168.1.50:7801" ' +
-            'autocapitalize="off" autocomplete="off" spellcheck="false">' +
+          '<smd-input type="text" input-id="mouseCaptureUdp" class="form-control flex-grow-1" placeholder="192.168.1.50:7801" ' +
+            'autocapitalize="off" autocomplete="off" spellcheck="false"></smd-input>' +
           '<smd-button id="btnHidPing" variant="primary" size="small">Ping</smd-button>' +
         '</div>' +
         '<div id="mouseCapturePingResult" class="form-text"></div>' +
@@ -274,8 +274,9 @@ function openMouseCapture() {
 
   // A same-box capture is picked up without a scan; a remote one needs the address
   // the user pasted/scanned, so only discover when nothing is stored.
-  Promise.resolve(myhidCaptureUrl() ? false : mouseCaptureAdoptFromServer()).then(function () {
-    restoreHidAddress();
+  Promise.resolve(myhidCaptureUrl() ? false : mouseCaptureAdoptFromServer()).then(function (adopted) {
+    // Failed/empty discovery must not reset an address the user is typing.
+    if (adopted) restoreHidAddress();
     mouseCaptureRefresh();
   });
 
@@ -723,10 +724,19 @@ function mouseCaptureLearnButton(which) {
 // ---- server-side discovery (--mouse-capture on this box) --------------------------
 
 function mouseCaptureAdoptFromServer() {
+  var input = document.getElementById("mouseCaptureUrlInput");
+  var originalValue = input ? input.value : "";
+  var originalBase = myhidCaptureUrl();
+  var originalToken = myhidCaptureToken();
   return fetch(myhidServerBase() + "/api/mouse-capture", { cache: "no-store" })
     .then(function (resp) { return resp.ok ? resp.json() : null; })
     .then(function (info) {
       if (!info || !info.url) return false;
+      // Manual edits/saves take priority over an older automatic lookup. A new
+      // page instance also owns its own lookup, so ignore a replaced input.
+      var currentInput = document.getElementById("mouseCaptureUrlInput");
+      if (currentInput !== input || (currentInput && currentInput.value !== originalValue) ||
+          myhidCaptureUrl() !== originalBase || myhidCaptureToken() !== originalToken) return false;
       var parsed = myhidParseHidUrl(info.url);
       if (!parsed) return false;
       myhidSetHidAddress(parsed.base, parsed.token || info.token || "");

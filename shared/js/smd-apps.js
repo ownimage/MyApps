@@ -29,6 +29,10 @@
     //     the running server app's name next to the hamburger).
     { name: "My HID", description: "Remote control buttons for this computer", path: "MyHID/", icon: "My HID", navTitle: false },
     { name: "Storyboard", description: "Place stickers and text anywhere on a storyboard", path: "Storyboard/", icon: "Storyboard" },
+    { name: "Clock", description: "A simple flip-style clock", path: "Clock/", icon: "Clock" },
+    { name: "SlideShow", description: "Play a slideshow from your OneDrive images", path: "SlideShow/", icon: "SlideShow" },
+    { name: "BigText", description: "Display your text as large as possible", path: "BigText/", icon: "BigText" },
+    { name: "Quote", description: "A different quote each day", path: "Quote/", icon: "Quote" },
     { name: "Launch", description: "Open the app launcher", path: "", icon: "Launch", navTitle: "My Apps" }
   ];
 
@@ -104,7 +108,7 @@
       var src = document.currentScript && document.currentScript.src;
       if (!src) return "";
       var root = src.replace(/shared\/js\/smd-apps\.js(\?.*)?$/, ""); // "<origin><repo-root>/"
-      var here = location.href.split(/[?#]/)[0];
+      var here = document.baseURI.split(/[?#]/)[0];
       if (here.indexOf(root) !== 0) return "";
       var rel = here.slice(root.length); // "" | "PlanMyDay/" | "PlanMyDay/index.html"
       var depth = (rel.match(/\//g) || []).length;
@@ -124,7 +128,7 @@
       var src = document.currentScript && document.currentScript.src;
       if (!src) return null;
       var root = src.replace(/shared\/js\/smd-apps\.js(\?.*)?$/, "");
-      var here = location.href.split(/[?#]/)[0];
+      var here = document.baseURI.split(/[?#]/)[0];
       if (here.indexOf(root) !== 0) return null;
       var rel = here.slice(root.length);
       // Longest registered prefix wins, so an app nested inside a group folder
