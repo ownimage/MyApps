@@ -46,7 +46,7 @@ PCServer keeps one PC peer and one phone pairing concurrently. The capturing PC 
 
 On the receiving PC, open **PhoneButtons** and choose **Show pairing QR**. Scan it with the phone camera, open the invitation in the browser you want to use, and tap **Pair phone**. This opens the live PCServer page in that browser. The browser gets its own pairing, independent of the PC connection.
 
-From PhoneButtons hosted by MyApps, **Settings → Server → Scan QR** also opens the PCServer invitation. The address and invitation stay together so the browser can complete pairing on the PCServer page.
+To stay inside the full-screen PhoneButtons app hosted by MyApps, start the Cloudflare tunnel in PCServer (or enter your existing HTTPS tunnel), then choose **Show pairing QR**. In the hosted PhoneButtons app use **Settings → Server → Scan QR**. It pairs and connects from the MyApps screen. PCServer accepts this hosted flow from `https://ownimage.github.io`.
 
 The LAN URL works on a trusted same-network connection. For HTTPS, choose **Start Cloudflare tunnel** before showing the QR, or enter your existing named tunnel's HTTPS origin. The named tunnel must point to `http://127.0.0.1:5000`. Set `MYHID_CLOUDFLARED` to the executable path if needed. A new quick tunnel has a new browser origin, so remove the previous phone pairing before issuing a new QR for that address. The PC link stays on the LAN.
 

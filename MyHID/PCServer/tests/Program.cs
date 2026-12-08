@@ -56,6 +56,15 @@ try
         Require((await browser.GetAsync("/MyHID/editor", token)).StatusCode == HttpStatusCode.Forbidden,
             "desktop editor requires a PCServer launch");
         Require((await browser.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden, "unpaired API blocked");
+        const string hostedOrigin = "https://ownimage.github.io";
+        using var hostedPreflight = new HttpRequestMessage(HttpMethod.Options, "/pair/hosted");
+        hostedPreflight.Headers.Add("Origin", hostedOrigin);
+        hostedPreflight.Headers.Add("Access-Control-Request-Method", "POST");
+        hostedPreflight.Headers.Add("Access-Control-Request-Headers", "X-MyHID-Invitation");
+        using var preflightReply = await browser.SendAsync(hostedPreflight, token);
+        Require(preflightReply.IsSuccessStatusCode &&
+            preflightReply.Headers.TryGetValues("Access-Control-Allow-Origin", out var allowedOrigins) &&
+            allowedOrigins.Single() == hostedOrigin, "MyApps can exchange a PCServer invitation from its own origin");
         using var unpairedPage = await browser.GetAsync("/MyHID/", token);
         Require(unpairedPage.StatusCode == HttpStatusCode.Forbidden &&
             (await unpairedPage.Content.ReadAsStringAsync(token)).Contains("Show pairing QR"),
@@ -178,6 +187,49 @@ try
         service.Remove();
         await WaitFor(() => transitions.Any(item => item.Code.Key == 0x7D && !item.Down), "phone revocation releases held keys");
         Require((await browser.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden, "revoked phone blocked");
+        await WaitFor(() => !service.Connected, "local phone slot is available again");
+
+        string hostedInvitation = new Uri(service.Invite("https://pcserver.example")).Fragment[1..];
+        using var hostedTransport = Transport();
+        using var hosted = new HttpClient(hostedTransport, disposeHandler: false) { BaseAddress = new(origin) };
+        using var foreignPair = new HttpRequestMessage(HttpMethod.Post, "/pair/hosted");
+        foreignPair.Headers.Add("Origin", "https://other.example");
+        foreignPair.Headers.Add("X-MyHID-Invitation", hostedInvitation);
+        Require((await hosted.SendAsync(foreignPair, token)).StatusCode == HttpStatusCode.Forbidden,
+            "another origin cannot redeem a hosted invitation");
+        hosted.DefaultRequestHeaders.Add("Origin", hostedOrigin);
+        using var hostPair = new HttpRequestMessage(HttpMethod.Post, "/pair/hosted");
+        hostPair.Headers.Add("X-MyHID-Invitation", hostedInvitation);
+        using var hostPairReply = await hosted.SendAsync(hostPair, token);
+        Require(hostPairReply.IsSuccessStatusCode && !hostPairReply.Headers.Contains("Set-Cookie") &&
+            hostPairReply.Headers.GetValues("Access-Control-Allow-Origin").Single() == hostedOrigin,
+            "hosted phone pairing returns a credential without cookies");
+        string controllerToken = (string)JsonNode.Parse(await hostPairReply.Content.ReadAsStringAsync(token))!["token"]!;
+        Require((await hosted.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden,
+            "MyApps origin alone cannot read layouts");
+        hosted.DefaultRequestHeaders.Authorization = new("Bearer", controllerToken);
+        Require((await hosted.GetAsync("/api/layouts", token)).IsSuccessStatusCode, "hosted phone can read layouts with its credential");
+
+        var socketUri = new Uri("ws://127.0.0.1:5000/socket.io/?EIO=4&transport=websocket");
+        using var badSocket = new ClientWebSocket();
+        badSocket.Options.SetRequestHeader("Origin", hostedOrigin);
+        await badSocket.ConnectAsync(socketUri, hosted, token);
+        await Wire.Read(badSocket, token);
+        await Wire.Send(badSocket, "40", token);
+        Require((await Wire.Read(badSocket, token))?.StartsWith("44{") == true && !service.Connected,
+            "unauthenticated hosted socket cannot claim the phone slot");
+        using var hostedSocket = new ClientWebSocket();
+        hostedSocket.Options.SetRequestHeader("Origin", hostedOrigin);
+        await hostedSocket.ConnectAsync(socketUri, hosted, token);
+        Require((await Wire.Read(hostedSocket, token))?.StartsWith("0{") == true, "hosted WebSocket opens Engine.IO");
+        await Wire.Send(hostedSocket, "40" + Wire.Encode(new { token = controllerToken }), token);
+        Require((await Wire.Read(hostedSocket, token))?.StartsWith("40{") == true, "hosted phone authenticates to Socket.IO");
+        await Wire.Send(hostedSocket, """42["key_down",{"key":"F22"}]""", token);
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x85 && item.Down), "hosted phone input reaches replay");
+        service.Remove();
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x85 && !item.Down), "revoking hosted pairing releases held input");
+        Require((await hosted.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden,
+            "revoking hosted pairing also blocks its API credential");
 
         router.ApplyMidiMap(MidiMappings.Read(JsonValue.Create("cc 1 64 = F15")));
         router.Receive("local", new("midi", 0xB0, 64, 127));

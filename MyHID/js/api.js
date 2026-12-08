@@ -11,6 +11,35 @@ function myhidServerHttps() { return localStorage.getItem(smdKey("serverHttps"))
 function myhidServerAddress() { return (localStorage.getItem(smdKey("serverAddress")) || MYHID_DEFAULT_ADDRESS).trim(); }
 function myhidServerPort() { return (localStorage.getItem(smdKey("serverPort")) || "").trim(); }
 
+function myhidHostedPairing() {
+  if (window.myhidPCServer) return null;
+  try {
+    var pairing = JSON.parse(localStorage.getItem(smdKey("pcserverPairing")));
+    if (!pairing || typeof pairing.token !== "string" || !/^[a-f0-9]{64}$/i.test(pairing.token)) return null;
+    var server = new URL(pairing.origin);
+    return server.protocol === "https:" && server.origin === pairing.origin ? pairing : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function myhidPairHostedPhone(invitation) {
+  var url = new URL(invitation);
+  if (url.protocol !== "https:") throw new Error("Use the HTTPS pairing QR. Start the Cloudflare tunnel in PCServer first.");
+  var response = await fetch(url.origin + "/pair/hosted", {
+    method: "POST",
+    credentials: "omit",
+    redirect: "error",
+    headers: { "X-MyHID-Invitation": url.hash.slice(1) }
+  });
+  if (!response.ok) throw new Error("Pairing was rejected. Remove any old phone pairing in PCServer and scan a new QR.");
+  var data = await response.json();
+  if (typeof data.token !== "string" || !/^[a-f0-9]{64}$/i.test(data.token)) {
+    throw new Error("PCServer did not return a pairing credential. Update PCServer and try again.");
+  }
+  localStorage.setItem(smdKey("pcserverPairing"), JSON.stringify({ origin: url.origin, token: data.token }));
+}
+
 // A COMPLETE host: not blank, no scheme/path/space/colon, not ending in ".". Accepts
 // an IP (192.168.1.60) OR a DNS name (something.trycloudflare.com). ":" is rejected
 // because the port has its own field (else `host:5000` + port 5000 -> :5000:5000).
@@ -21,6 +50,8 @@ function myhidHostComplete(host) { return !!host && !/[\s/%:]/.test(host) && !/\
 // means the scheme's default (80/443) — which is what a Cloudflare tunnel needs.
 function myhidServerBase() {
   if (window.myhidPCServer) return "";
+  var pairing = myhidHostedPairing();
+  if (pairing) return pairing.origin;
   var host = myhidServerAddress();
   if (!myhidHostComplete(host)) return "";
   var scheme = myhidServerHttps() ? "https" : "http";
@@ -67,6 +98,12 @@ function myhidServerUrl(path) {
 
 var myhidApi = {
   _fetch: function (path, options) {
+    var pairing = myhidHostedPairing();
+    if (pairing) {
+      var headers = new Headers(options && options.headers);
+      headers.set("Authorization", "Bearer " + pairing.token);
+      options = { ...options, headers: headers, credentials: "omit", redirect: "error" };
+    }
     return fetch(myhidServerBase() + path, options).then(function (resp) {
       if (!resp.ok) {
         return resp.text().then(function (body) {

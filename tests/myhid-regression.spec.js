@@ -16,9 +16,10 @@ async function installFakeSocket(page) {
     window.__serverEmit = function (event, data) {
       (state.handlers[event] || []).forEach((cb) => cb(data));
     };
-    window.io = function (url) {
+    window.io = function (url, options) {
       state.urls = state.urls || [];
       state.urls.push(url === undefined ? null : url);
+      state.options = options;
       const socket = {
         connected: false,
         id: "test-socket",
@@ -661,11 +662,24 @@ test.describe("MyHID - Regression", () => {
       await expect(page.locator("#serverScanPage")).not.toHaveAttribute("open", "");
     });
 
-    test("Scan QR opens the full PCServer pairing invitation", async ({ page }) => {
-      const pairingPage = "https://pcserver.example/pair";
-      const invitation = pairingPage + "#" + "AB".repeat(32);
-      await page.route(pairingPage, route => route.fulfill({ contentType: "text/html", body: "<h1>Pair MyHID</h1>" }));
+    test("PCServer QR pairs without leaving the MyApps page", async ({ page }) => {
+      const server = "https://pcserver.example";
+      const code = "AB".repeat(32);
+      const phoneToken = "CD".repeat(32);
+      const invitation = server + "/pair#" + code;
       await page.goto("/MyHID/");
+      const start = page.url();
+      let invitationHeader;
+      await page.route(server + "/pair/hosted", async route => {
+        const headers = {
+          "access-control-allow-origin": new URL(start).origin,
+          "access-control-allow-headers": "x-myhid-invitation",
+          "access-control-allow-methods": "POST"
+        };
+        if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        invitationHeader = route.request().headers()["x-myhid-invitation"];
+        return route.fulfill({ headers, json: { token: phoneToken } });
+      });
       await page.evaluate(() => openSettings());
       await page.locator("#settingsTabs .smd-tab-btn").filter({ hasText: "Server" }).click();
       await page.locator("#btnScanServerQr").click();
@@ -676,8 +690,12 @@ test.describe("MyHID - Regression", () => {
             bubbles: true, composed: true, detail: { data: invitationUrl }
           }));
       }, invitation);
-      await expect(page).toHaveURL(invitation);
-      await expect(page.getByRole("heading", { name: "Pair MyHID" })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.__ioState.urls.at(-1))).toBe(server);
+      expect(invitationHeader).toBe(code);
+      await expect(page).toHaveURL(start);
+      expect(await page.evaluate(() => window.__ioState.options)).toMatchObject({
+        transports: ["websocket"], auth: { token: phoneToken }
+      });
     });
 
     test("Connect re-targets the socket when the address changes", async ({ page }) => {

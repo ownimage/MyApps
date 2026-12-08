@@ -83,6 +83,7 @@ var myhidSocket = (function () {
     // when that address IS this origin, so io() connects to the page origin then.
     connect: function () {
       var base = typeof myhidServerBase === "function" ? myhidServerBase() : "";
+      var pairing = typeof myhidHostedPairing === "function" ? myhidHostedPairing() : null;
       // Re-use the live socket ONLY when it already targets the CURRENT address:
       // the address can change in Settings after an earlier attempt, and the old
       // socket must then be torn down or Connect would keep hitting the old server.
@@ -95,7 +96,8 @@ var myhidSocket = (function () {
       setStatus("connecting", "");
       return ensureIo().then(function (io) {
         socket = io(base || undefined, {
-          ...(window.myhidPCServer ? { transports: ["websocket"] } : {}),
+          ...(window.myhidPCServer || pairing ? { transports: ["websocket"] } : {}),
+          ...(pairing ? { auth: { token: pairing.token } } : {}),
           reconnection: true,
           reconnectionDelay: 500,
           reconnectionDelayMax: 5000,
@@ -119,7 +121,8 @@ var myhidSocket = (function () {
     },
 
     emit: function (event, data) {
-      if (!socket || (window.myhidPCServer && !socket.connected)) return false;
+      var hosted = typeof myhidHostedPairing === "function" && myhidHostedPairing();
+      if (!socket || (!socket.connected && (window.myhidPCServer || hosted))) return false;
       socket.emit(event, data);
       return true;
     },
