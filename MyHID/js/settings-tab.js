@@ -49,6 +49,7 @@ function clearLocalStorage() {
 // Mirror the fields into storage. An ACTIVE socket was built for the OLD address,
 // so drop it — the next Connect builds one for the new address.
 function serverAddressChanged() {
+  localStorage.removeItem(smdKey("pcserverPairing"));
   var addr = document.getElementById("serverAddressInput");
   var port = document.getElementById("serverPortInput");
   var https = document.getElementById("serverHttps");
@@ -62,6 +63,7 @@ function restoreServerAddress() {
   var addr = document.getElementById("serverAddressInput");
   var port = document.getElementById("serverPortInput");
   var https = document.getElementById("serverHttps");
+  var hostedPairing = myhidHostedPairing();
   if (window.myhidPCServer) {
     if (addr) { addr.value = location.hostname; addr.readOnly = true; }
     if (port) { port.value = location.port; port.readOnly = true; }
@@ -71,6 +73,13 @@ function restoreServerAddress() {
     }
     var scan = document.getElementById("btnScanServerQr");
     if (scan) scan.hidden = true;
+    return;
+  }
+  if (hostedPairing) {
+    var pairedServer = new URL(hostedPairing.origin);
+    if (addr) addr.value = pairedServer.hostname;
+    if (port) port.value = pairedServer.port;
+    if (https) https.checked = true;
     return;
   }
   if (addr) addr.value = myhidServerAddress();
@@ -110,7 +119,15 @@ function openServerScan() {
       var invitation = myhidPCServerInvitation(text);
       if (invitation) {
         hideServerScan();
-        location.assign(invitation);
+        _commLine("Pairing with PCServer…", "info");
+        myhidPairHostedPhone(invitation).then(function () {
+          myhidSocket.disconnect();
+          restoreServerAddress();
+          _commLine("PCServer paired. Connecting…", "ok");
+          connectServer();
+        }).catch(function (error) {
+          _commLine(error.message || "Could not pair with PCServer.", "error");
+        });
         return;
       }
       var addr = myhidParseServerUrl(text);

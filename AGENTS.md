@@ -2556,6 +2556,11 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-08 - Full-screen MyApps PhoneButtons pairs in place
+
+- Replaced the scanner's previous navigation with a POST to the HTTPS PCServer `/pair/hosted` route. MyApps keeps its current screen and stores the returned controller credential with the server origin. REST uses the bearer header and Socket.IO sends the credential in the namespace connect packet. PCServer restricts this flow to `https://ownimage.github.io`, and claims the single phone slot only after authenticating the socket. Revocation still releases held input and invalidates both transports.
+- The PCServer integration tests cover hosted CORS, exchange, unauthenticated socket rejection, key replay and revocation. A scanner callback probe also verified that the screen stays put and legacy QR addresses still work. Both the hosted MyApps assets and lightweight PCServer build need the update.
+
 ### 2026-12-08 - MyApps-hosted PhoneButtons scans PCServer invitations
 
 - The hosted scanner previously reduced the PCServer `/pair#<token>` URL to scheme, host and port, leaving the legacy Socket.IO client with no pairing cookie. In `MyHID/js/settings-tab.js`, detect the full PCServer invitation before calling `myhidParseServerUrl`. Stop the camera and navigate to the invitation with the fragment intact. Plain Flask server QRs still fill the address fields.
