@@ -60,16 +60,39 @@ function serverAddressChanged() {
 
 function restoreServerAddress() {
   var addr = document.getElementById("serverAddressInput");
-  if (addr) addr.value = myhidServerAddress();
   var port = document.getElementById("serverPortInput");
-  if (port) port.value = myhidServerPort();
   var https = document.getElementById("serverHttps");
+  if (window.myhidPCServer) {
+    if (addr) { addr.value = location.hostname; addr.readOnly = true; }
+    if (port) { port.value = location.port; port.readOnly = true; }
+    if (https) {
+      https.checked = location.protocol === "https:";
+      https.setAttribute("disabled", "");
+    }
+    var scan = document.getElementById("btnScanServerQr");
+    if (scan) scan.hidden = true;
+    return;
+  }
+  if (addr) addr.value = myhidServerAddress();
+  if (port) port.value = myhidServerPort();
   if (https) https.checked = myhidServerHttps();
 }
 
 // ---- Scan the server QR (shared <smd-qr-import> in raw mode) ----------------
 
 var _serverScanCloseTimer = null;
+
+function myhidPCServerInvitation(text) {
+  try {
+    var url = new URL(String(text || "").trim());
+    if ((url.protocol === "http:" || url.protocol === "https:") &&
+        !url.username && !url.password && url.pathname === "/pair" && !url.search &&
+        /^#[a-f0-9]{64}$/i.test(url.hash)) {
+      return url.href;
+    }
+  } catch (e) { /* Legacy server addresses may omit the scheme. */ }
+  return null;
+}
 
 function openServerScan() {
   var page = document.getElementById("serverScanPage");
@@ -83,7 +106,14 @@ function openServerScan() {
     page.__serverScanBound = true;
     page.addEventListener("smd-page-action", function () { hideServerScan(); });
     page.addEventListener("smd-qr-import-complete", function (e) {
-      var addr = myhidParseServerUrl(e.detail && e.detail.data);
+      var text = e.detail && e.detail.data;
+      var invitation = myhidPCServerInvitation(text);
+      if (invitation) {
+        hideServerScan();
+        location.assign(invitation);
+        return;
+      }
+      var addr = myhidParseServerUrl(text);
       if (!addr) { _commLine("That QR is not a server address", "error"); hideServerScan(); return; }
       var addrEl = document.getElementById("serverAddressInput");
       if (addrEl) addrEl.value = addr.address;

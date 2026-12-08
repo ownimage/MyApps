@@ -1,0 +1,11 @@
+bin/
+obj/
+out/
+out-next/
+out-lite/
+out-lite-next/
+/build-output.txt
+/.publish-*/
+/.previous-*/
+/config.json
+/config.json.tmp

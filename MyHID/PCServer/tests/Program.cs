@@ -1,0 +1,363 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using MyHid.PCServer;
+
+using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+var token = limit.Token;
+string folder = Path.Combine(Path.GetTempPath(), "MyHID-PCServer-test-" + Guid.NewGuid().ToString("N"));
+bool useTcp = args.Contains("--tcp");
+var memory = new MemoryTransport();
+try
+{
+    CheckDesktop();
+    CheckMouseProbe();
+    CheckMidiDeviceCallback();
+    var config = new Configuration(folder);
+    var transitions = new ConcurrentQueue<(OutputCode Code, bool Down)>();
+    var output = new InputOutput(Console.WriteLine, (code, down) => transitions.Enqueue((code, down)));
+    var router = new InputRouter(config, output);
+    var peer = new PeerLink(config, router, Console.WriteLine);
+    using var certificate = PeerLink.Certificate(folder);
+    var service = new PhoneServer(config, peer, router, output, certificate, Console.WriteLine, folder);
+    try
+    {
+        await service.Start(useTcp ? null : builder =>
+        {
+            builder.Services.RemoveAll<IConnectionListenerFactory>();
+            builder.Services.AddSingleton<IConnectionListenerFactory>(memory);
+        });
+        await Run();
+    }
+    finally
+    {
+        peer.Disconnect();
+        await service.Stop();
+    }
+
+    async Task Run()
+    {
+        const string origin = "http://127.0.0.1:5000";
+        var cookies = new CookieContainer();
+        using var phoneTransport = Transport();
+        phoneTransport.CookieContainer = cookies;
+        using var browser = new HttpClient(phoneTransport, disposeHandler: false) { BaseAddress = new(origin) };
+        Require((await browser.GetAsync("/MyHID/editor", token)).StatusCode == HttpStatusCode.Forbidden,
+            "desktop editor requires a PCServer launch");
+        Require((await browser.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden, "unpaired API blocked");
+        using var unpairedPage = await browser.GetAsync("/MyHID/", token);
+        Require(unpairedPage.StatusCode == HttpStatusCode.Forbidden &&
+            (await unpairedPage.Content.ReadAsStringAsync(token)).Contains("Show pairing QR"),
+            "unpaired phone gets pairing instructions instead of attempting a socket connection");
+        Require((await browser.GetAsync("/socket.io?EIO=4&transport=polling", token)).StatusCode == HttpStatusCode.Forbidden,
+            "Socket.IO endpoint without trailing slash still requires pairing");
+        Require((await browser.GetStringAsync("/MyHID/js/socket.js", token)).Contains("websocket"), "published phone assets");
+        using var editorTransport = Transport();
+        editorTransport.AllowAutoRedirect = false;
+        using var editor = new HttpClient(editorTransport, disposeHandler: false) { BaseAddress = new(origin) };
+        string editorLink = service.CreateEditorAddress();
+        using var nonlocal = new HttpRequestMessage(HttpMethod.Get, editorLink);
+        nonlocal.Headers.Host = "phone.example:5000";
+        Require((await editor.SendAsync(nonlocal, token)).StatusCode == HttpStatusCode.Forbidden,
+            "desktop editor cannot be opened through the phone origin");
+        using var openedEditor = await editor.GetAsync(editorLink, token);
+        Require(openedEditor.StatusCode == HttpStatusCode.Redirect &&
+            openedEditor.Headers.Location?.OriginalString == "/MyHID/editor", "desktop link opens the editor and clears its ticket");
+        Require((await editor.GetAsync(editorLink, token)).StatusCode == HttpStatusCode.Forbidden,
+            "desktop editor ticket can only be used once");
+        string editorPage = await editor.GetStringAsync("/MyHID/editor", token);
+        Require(editorPage.Contains("window.myhidPCServerEditor = true") &&
+            !editorPage.Contains(">Launch</a>"), "editor uses PhoneButtons with the app launcher removed");
+        Require((await editor.PostAsJsonAsync("/api/save-layout",
+            new { key = "desktop-test", displayName = "Desktop test", rows = 3 }, token)).IsSuccessStatusCode,
+            "desktop editor can save a layout without pairing a phone");
+        Require((await editor.GetAsync("/socket.io/?EIO=4&transport=websocket", token)).StatusCode == HttpStatusCode.Forbidden &&
+            !service.Paired, "desktop editor neither consumes phone pairing nor grants input replay");
+        Require((await editor.GetAsync("/PlanMyDay/", token)).StatusCode == HttpStatusCode.NotFound,
+            "PCServer does not serve other MyApps applications");
+        var qr = await browser.GetStringAsync("/phone-qr", token);
+        Require(qr.Contains("new QRCode"), "QR page served");
+
+        var invitation = new Uri(service.Invite(origin));
+        using var pair = new HttpRequestMessage(HttpMethod.Post, "/pair");
+        pair.Headers.Add("X-MyHID-Invitation", invitation.Fragment[1..]);
+        using var paired = await browser.SendAsync(pair, token);
+        Require(paired.IsSuccessStatusCode, "phone accepts invitation");
+        string? phonePage = (string?)JsonNode.Parse(await paired.Content.ReadAsStringAsync(token))?["open"];
+        Require(phonePage == "/MyHID/connect", "QR pairing opens a fresh PCServer-specific page");
+        using var pairedPage = await browser.GetAsync(phonePage, token);
+        string pairedHtml = await pairedPage.Content.ReadAsStringAsync(token);
+        Require(pairedPage.Headers.CacheControl?.NoStore == true && pairedHtml.Contains("window.myhidPCServer = true") &&
+            !pairedHtml.Contains(">Launch</a>"), "paired phone gets the uncached PCServer page without the app launcher");
+        Require((await browser.GetAsync("/api/layouts", token)).IsSuccessStatusCode, "paired phone may read layouts");
+        using var copied = new HttpRequestMessage(HttpMethod.Post, "/pair");
+        copied.Headers.Add("X-MyHID-Invitation", invitation.Fragment[1..]);
+        Require((await browser.SendAsync(copied, token)).StatusCode == HttpStatusCode.Forbidden, "phone invitation consumed");
+        using var cross = new HttpRequestMessage(HttpMethod.Get, "/api/layouts");
+        cross.Headers.Add("Origin", "https://other.example");
+        Require((await browser.SendAsync(cross, token)).StatusCode == HttpStatusCode.Forbidden, "cross-origin API blocked");
+
+        Require((await browser.PostAsJsonAsync("/api/save-layout",
+            new { key = "test", displayName = "Test layout", rows = 4, hid = new
+                { enabled = true, axes = new { rx = new { positive = "F15" } } } }, token)).IsSuccessStatusCode,
+            "layout save");
+        Require((await browser.PostAsJsonAsync("/api/save-layout-button",
+            new { layout = "test", index = 2, name = "Test button", key = "F13", press = "hold" }, token)).IsSuccessStatusCode,
+            "layout button save");
+        var layouts = JsonNode.Parse(await browser.GetStringAsync("/api/layouts", token))!["layouts"]!.AsArray();
+        Require(layouts.Any(layout => (string?)layout?["key"] == "desktop-test"), "phone sees layouts saved by the desktop browser");
+        Require(layouts.Single(x => (string?)x?["key"] == "test")?["buttons"]?[2]?["name"]?.GetValue<string>() ==
+            "Test button", "saved button visible");
+        Require((await browser.PostAsJsonAsync("/api/save-app-layout",
+            new { name = "Test app", layout = "test" }, token)).IsSuccessStatusCode, "phone app assignment save");
+        string settingsPath = Path.Combine(folder, "config.json");
+        Require(File.Exists(settingsPath), "PhoneButtons saves to config.json");
+        var saved = JsonNode.Parse(File.ReadAllText(settingsPath))!;
+        Require((string?)saved["layouts"]?["test"]?["buttons"]?[2]?["key"] == "F13" &&
+            (string?)saved["layouts"]?["test"]?["hid"]?["axes"]?["rx"]?["positive"] == "F15" &&
+            (string?)saved["layouts"]?["test"]?["hid"]?["axes"]?["tz"]?["negative"] == "F24" &&
+            (string?)saved["app-layouts"]?["Test app"] == "test" && saved["phoneToken"] is null,
+            "config.json contains phone mappings and excludes pairing credentials");
+
+        using var phone = new ClientWebSocket();
+        phone.Options.SetRequestHeader("Origin", origin);
+        await phone.ConnectAsync(new("ws://127.0.0.1:5000/socket.io/?EIO=4&transport=websocket"), browser, token);
+        Require((await Wire.Read(phone, token))?.StartsWith("0{") == true, "Engine.IO open");
+        await Wire.Send(phone, "40", token);
+        Require((await Wire.Read(phone, token))?.StartsWith("40{") == true, "Socket.IO namespace open");
+
+        string invitationCode = peer.Invitation("192.0.2.42", certificate);
+        var pcInvite = PeerLink.ParseInvitation("  " + invitationCode + "\r\n");
+        Require(pcInvite.Address == "192.0.2.42" &&
+            pcInvite.Fingerprint == certificate.GetCertHashString(HashAlgorithmName.SHA256),
+            "PC invitation carries the LAN address and TLS fingerprint in one code");
+        try
+        {
+            _ = PeerLink.ParseInvitation(invitationCode[..^1]);
+            throw new InvalidOperationException("FAIL: truncated invitation accepted");
+        }
+        catch (ArgumentException) { Console.WriteLine("PASS: truncated PC invitation rejected"); }
+        using var pc = new ClientWebSocket();
+        using var pcTransport = Transport();
+        pcTransport.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            cert?.GetCertHashString(HashAlgorithmName.SHA256) == pcInvite.Fingerprint;
+        using var pcHttp = new HttpMessageInvoker(pcTransport, disposeHandler: false);
+        pc.Options.SetRequestHeader("Authorization", "Bearer " + pcInvite.Token);
+        var target = new UriBuilder("wss", useTcp ? "127.0.0.1" : pcInvite.Address!, PeerLink.Port, "/peer/v1").Uri;
+        await pc.ConnectAsync(target, pcHttp, token);
+        Require(await Wire.Read(pc, token) == "pcserver/1", "pinned PC pairing handshake");
+        await WaitFor(() => service.Connected && peer.Connected, "phone and PC occupy separate slots");
+        peer.Publish(new("midi", 0xB0, 1, 127));
+        var returnFrame = Wire.Decode<InputFrame>((await Wire.Read(pc, token))!);
+        Require(returnFrame == new InputFrame("midi", 0xB0, 1, 127), "receiver can also forward captures to its peer");
+
+        router.ApplyMidiMap(MidiMappings.Read(JsonValue.Create("note * 60 = F13")));
+        await Wire.Send(pc, Wire.Encode(new InputFrame("midi", 0x90, 60, 100)), token);
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x7C && item.Down), "remote MIDI note reached replay");
+        await Wire.Send(phone, """42["key_down",{"key":"F14"}]""", token);
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x7D && item.Down), "phone hold reached replay");
+        await Wire.Send(phone, """42["ping",{"t":123}]""", token);
+        await ReadUntil(phone, """42["pong",""");
+        await Wire.Send(pc, Wire.Encode(new InputFrame("mouse", E: 1)), token);
+        await WaitFor(() => transitions.Any(item => item.Code.Down == 2 && item.Down), "remote mouse down reached replay");
+        pc.Abort();
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x7C && !item.Down) &&
+            transitions.Any(item => item.Code.Down == 2 && !item.Down), "PC disconnect releases MIDI and mouse");
+        Require(!transitions.Any(item => item.Code.Key == 0x7D && !item.Down), "phone hold survives peer disconnect");
+        service.Remove();
+        await WaitFor(() => transitions.Any(item => item.Code.Key == 0x7D && !item.Down), "phone revocation releases held keys");
+        Require((await browser.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden, "revoked phone blocked");
+
+        router.ApplyMidiMap(MidiMappings.Read(JsonValue.Create("cc 1 64 = F15")));
+        router.Receive("local", new("midi", 0xB0, 64, 127));
+        Require(transitions.Count(item => item.Code.Key == 0x7E) == 2, "local MIDI uses the same replay engine");
+        var learn = new MidiLearn();
+        learn.Begin();
+        Require(learn.Observe(new("midi", 0xF8)) && learn.Observe(new("midi", 0x90, 61, 0)) &&
+            learn.Learned is null, "learn ignores MIDI clock and note releases");
+        Require(learn.Observe(new("midi", 0x91, 60, 100)) &&
+            learn.Observe(new("midi", 0x92, 61, 100)) && learn.Learned == "note 2 60", "learn takes the first MIDI control");
+        learn.Cancel();
+        Require(!learn.Observe(new("midi", 0x91, 60, 100)), "learn stops after cancellation");
+
+        string chord = MidiMappings.Join(MidiMappings.KeyId(Key.F20), ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift);
+        var mapped = new Dictionary<string, MidiBinding>
+        {
+            ["note 2 60"] = new(chord, MidiAction.Down),
+            ["note 2 61"] = new("alt+shift+ctrl+F20", MidiAction.Up),
+            ["program 2 10"] = new("F21", MidiAction.Press)
+        };
+        config.Change(root => root["midiMappings"] = MidiMappings.Write(mapped));
+        var reopened = new Configuration(folder);
+        var restored = reopened.Read(root => MidiMappings.Read(root["midiMappings"]));
+        Require(restored.OrderBy(pair => pair.Key).SequenceEqual(mapped.OrderBy(pair => pair.Key)),
+            "keyboard actions and modifiers persist in config.json");
+        router.ApplyMidiMap(restored);
+        router.Receive("local", new("midi", 0x91, 60, 100));
+        router.Receive("local", new("midi", 0x81, 60, 0));
+        Require(transitions.Any(item => item.Code.Key == 0x83 && item.Down) &&
+            !transitions.Any(item => item.Code.Key == 0x83 && !item.Down), "Key down survives MIDI note release");
+        router.Receive("local", new("midi", 0x91, 61, 100));
+        Require(transitions.Any(item => item.Code.Key == 0x83 && !item.Down), "Key up releases the chord from a separate MIDI control");
+        router.Receive("local", new("midi", 0xC1, 10));
+        Require(transitions.Count(item => item.Code.Key == 0x84) == 2, "Press taps the mapped key");
+        Require(new Configuration(folder).Read(root => root["layouts"]?["test"]?["rows"]?.GetValue<int>()) == 4,
+            "settings persisted through reload");
+    }
+
+    SocketsHttpHandler Transport()
+    {
+        var handler = new SocketsHttpHandler { UseProxy = false };
+        if (!useTcp) handler.ConnectCallback = memory.Connect;
+        return handler;
+    }
+
+    async Task ReadUntil(WebSocket socket, string prefix)
+    {
+        while (await Wire.Read(socket, token) is { } packet)
+        {
+            if (packet.StartsWith(prefix, StringComparison.Ordinal)) return;
+            if (packet == "2") await Wire.Send(socket, "3", token);
+        }
+        throw new InvalidOperationException("Connection ended before " + prefix);
+    }
+
+    async Task WaitFor(Func<bool> ready, string message)
+    {
+        for (int i = 0; i < 100 && !ready(); i++) await Task.Delay(20, token);
+        Require(ready(), message);
+    }
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException("FAIL: " + message);
+        Console.WriteLine("PASS: " + message);
+    }
+
+    static void CheckMidiDeviceCallback()
+    {
+        var learn = new MidiLearn();
+        var frames = new List<InputFrame>();
+        using var capture = new MidiCapture(frame =>
+        {
+            frames.Add(frame);
+            learn.Observe(frame);
+        });
+
+        learn.Begin();
+        capture.OnMidi(0, 0x3C3, 0, 0x643C91, 0); // MIM_DATA, channel 2 note 60 at velocity 100.
+        Require(frames.SequenceEqual(new[] { new InputFrame("midi", 0x91, 60, 100) }) &&
+            learn.Learned == "note 2 60", "WinMM hardware note reaches MIDI learn");
+
+        learn.Begin();
+        capture.OnMidi(0, 0x3C3, 0, 0x7F40B0, 0); // MIM_DATA, channel 1 controller 64.
+        Require(learn.Learned == "cc 1 64", "WinMM hardware controller reaches MIDI learn");
+
+        learn.Begin();
+        capture.OnMidi(0, 0x3C3, 0, 0x09C0, 0); // MIM_DATA, channel 1 program 9.
+        Require(learn.Learned == "program 1 9", "WinMM hardware program change reaches MIDI learn");
+
+        int beforeLongData = frames.Count;
+        capture.OnMidi(0, 0x3C4, 0, 0x643C91, 0); // MIM_LONGDATA carries a buffer pointer.
+        Require(frames.Count == beforeLongData, "WinMM long data is not decoded as a short MIDI message");
+    }
+
+    static void CheckMouseProbe()
+    {
+        const string first = "mouse-a", second = "mouse-a-extended";
+        var probe = new MouseProbe();
+        probe.Begin(MouseProbeKind.Identify, first, exact: true, now: 0);
+        probe.Observe(first, 1000, 0, 0, now: 200);
+        probe.Observe(first, 20, 0, 0, now: 260);
+        probe.Observe(second, -20, 20, 0, now: 500);
+        Require(probe.Poll(600) is null && probe.Poll(1160) == new MouseProbe.Result(MouseProbeKind.Identify, second),
+            "Identify ignores the start click, samples every mouse, and selects the one that moved most");
+
+        probe.Begin(MouseProbeKind.Rotate, first, exact: true, now: 0);
+        probe.Observe(second, 0, 0, 1 << 6, now: 300);
+        probe.Observe(first, 0, 0, 1, now: 400);
+        Require(probe.Poll(450) is null, "button learn ignores other mice and left clicks");
+        probe.Observe(first, 0, 0, 1 << 8, now: 500);
+        Require(probe.Poll(500) == new MouseProbe.Result(MouseProbeKind.Rotate, first, 5), "button learn reports MB5");
+        probe.Begin(MouseProbeKind.Identify, "", exact: false, now: 0);
+        Require(probe.Poll(8000) == new MouseProbe.Result(MouseProbeKind.Identify, null), "identify times out without motion");
+        Require(MouseProbe.MatchesDevice(second, first, exact: false) && !MouseProbe.MatchesDevice(second, first, exact: true),
+            "exact dropdown selections distinguish devices and old substring filters still work");
+    }
+
+    static void CheckDesktop()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = new App();
+                app.InitializeComponent();
+                var window = new MainWindow();
+                WindowsTheme.Apply(window);
+                var tabs = ((Grid)window.Content).Children.OfType<TabControl>().Single();
+                Require(tabs.Items.Cast<TabItem>().Select(tab => (string)tab.Header)
+                    .SequenceEqual(new[] { "Server", "Pairing", "Mouse", "MIDI", "PhoneButtons" }), "desktop tabs in order");
+                var pairingPanel = (StackPanel)((ScrollViewer)((TabItem)tabs.Items[1]).Content).Content;
+                Require(pairingPanel.Children.OfType<TextBox>().Select(field => field.Name)
+                    .SequenceEqual(new[] { "PeerTicket" }), "PC pairing has one invitation field");
+                Require(window.FindName("MouseFilter") is ComboBox &&
+                    window.FindName("IdentifyMouse") is Button &&
+                    window.FindName("LearnRotate") is Button && window.FindName("LearnTranslate") is Button,
+                    "Mouse tab offers a device dropdown, Identify, and both button learners");
+                Require(app.Resources["PageBrush"] is System.Windows.Media.SolidColorBrush &&
+                    app.Resources["AccentBrush"] is System.Windows.Media.SolidColorBrush, "Windows theme resources loaded");
+                app.Resources["SurfaceBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 40, 40));
+                app.Resources["ForegroundBrush"] = System.Windows.Media.Brushes.White;
+                app.Resources["AccentBrush"] = System.Windows.Media.Brushes.LightSkyBlue;
+                app.Resources["OnAccentBrush"] = System.Windows.Media.Brushes.Black;
+                var midi = (TabItem)window.FindName("MidiTab");
+                var status = (TextBlock)window.FindName("MidiStatus");
+                status.Text = "MIDI capture status";
+                tabs.SelectedItem = midi;
+                var layout = (Grid)window.Content;
+                layout.Measure(new Size(850, 650));
+                layout.Arrange(new Rect(0, 0, 850, 650));
+                Require(status.Foreground is System.Windows.Media.SolidColorBrush foreground &&
+                    foreground.Color == System.Windows.Media.Colors.White,
+                    "MIDI status uses the dark panel foreground even with a light selected tab accent");
+                var header = (ContentPresenter)midi.Template.FindName("HeaderPresenter", midi);
+                Require(System.Windows.Documents.TextElement.GetForeground(header) is System.Windows.Media.SolidColorBrush headerForeground &&
+                    headerForeground.Color == System.Windows.Media.Colors.Black,
+                    "selected tab header uses the accent foreground");
+                window.Close();
+            }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null) throw new InvalidOperationException("Desktop smoke test failed.", error);
+    }
+}
+finally
+{
+    if (Directory.Exists(folder))
+    {
+        foreach (var file in Directory.EnumerateFiles(folder)) File.Delete(file);
+        string icons = Path.Combine(folder, "icons");
+        if (Directory.Exists(icons))
+        {
+            foreach (var file in Directory.EnumerateFiles(icons)) File.Delete(file);
+            Directory.Delete(icons);
+        }
+        Directory.Delete(folder);
+    }
+}

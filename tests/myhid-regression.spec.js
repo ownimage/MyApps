@@ -661,6 +661,25 @@ test.describe("MyHID - Regression", () => {
       await expect(page.locator("#serverScanPage")).not.toHaveAttribute("open", "");
     });
 
+    test("Scan QR opens the full PCServer pairing invitation", async ({ page }) => {
+      const pairingPage = "https://pcserver.example/pair";
+      const invitation = pairingPage + "#" + "AB".repeat(32);
+      await page.route(pairingPage, route => route.fulfill({ contentType: "text/html", body: "<h1>Pair MyHID</h1>" }));
+      await page.goto("/MyHID/");
+      await page.evaluate(() => openSettings());
+      await page.locator("#settingsTabs .smd-tab-btn").filter({ hasText: "Server" }).click();
+      await page.locator("#btnScanServerQr").click();
+      await expect(page.locator("#serverScanPage smd-qr-import[raw]")).toHaveCount(1);
+      await page.evaluate(invitationUrl => {
+        document.querySelector("#serverScanPage smd-qr-import")
+          .dispatchEvent(new CustomEvent("smd-qr-import-complete", {
+            bubbles: true, composed: true, detail: { data: invitationUrl }
+          }));
+      }, invitation);
+      await expect(page).toHaveURL(invitation);
+      await expect(page.getByRole("heading", { name: "Pair MyHID" })).toBeVisible();
+    });
+
     test("Connect re-targets the socket when the address changes", async ({ page }) => {
       await page.goto("/MyHID/");
       await page.waitForFunction(() => typeof window.__serverConnect === "function");

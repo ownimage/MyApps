@@ -16,6 +16,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   renderMain();
   bindSocketUi();
+  var captureMenu = document.getElementById("myhidLegacyMouseCaptureMenu");
+  if (window.myhidPCServer && captureMenu) captureMenu.hidden = true;
 
   // Shared image library + picker, used by the Button editor's image field.
   if (typeof seedSampleImages === "function") seedSampleImages();
@@ -28,7 +30,12 @@ document.addEventListener("DOMContentLoaded", function () {
   _commLine("My HID ready.", "info");
 
   // The app is served by the server it controls, so connect automatically.
-  connectServer();
+  if (window.myhidPCServerEditor) {
+    document.documentElement.classList.add("myhid-pcserver-editor");
+    openManageLayout();
+  } else {
+    connectServer();
+  }
 
   // The server opens the browser with ?showQr=1 on startup. Show the Settings
   // page (which holds the "Share app" QR) and scroll the QR into view so it can
