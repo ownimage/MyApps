@@ -20,6 +20,7 @@ function myhidHostComplete(host) { return !!host && !/[\s/%:]/.test(host) && !/\
 // origin (relative paths then), else "<scheme>://<host>[:<port>]". An EMPTY port
 // means the scheme's default (80/443) — which is what a Cloudflare tunnel needs.
 function myhidServerBase() {
+  if (window.myhidPCServer) return "";
   var host = myhidServerAddress();
   if (!myhidHostComplete(host)) return "";
   var scheme = myhidServerHttps() ? "https" : "http";

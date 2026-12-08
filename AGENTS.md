@@ -2,6 +2,8 @@ VENDOR THEME CSS IS READ-ONLY (2026-11-15, explicit user instruction): Under no 
 
 SHARED CHECKBOXES (2026-12-05): Use <smd-checkbox> for every app checkbox; never author native checkbox inputs outside shared/js/components/smd-checkbox.js. App-specific light-DOM styling must be scoped through smd-checkbox (for example .solar-chart-checkboxes smd-checkbox input), not a native checkbox type selector. tests/native-checkbox-guard.spec.js scans JS/HTML source lines, including CSS strings, for native checkbox type declarations. Run this guard whenever adding or changing checkbox markup/selectors; preserve the guard and shared component behavior.
 
+PCSERVER BUILD (2026-12-08, explicit user instruction): Rebuild both PCServer outputs after changes. From the repo root run `powershell -NoProfile -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The default builds `out` and `out-lite`, each with a `-next` fallback when in use. `-FrameworkDependent` is the explicit lightweight-only option.
+
 1: Ask questions if anything is not clear
 2: Ask questions if there are implementation options
 3: When running playwright use the command '.\node_modules\.bin\playwright.cmd' to make sure the correct version loads. 
@@ -2553,6 +2555,36 @@ Techniques / gotchas:
   above) and `tests/contrast.spec.js` "alert bars meet AA on every theme and mode".
 
 ## Session log
+
+### 2026-12-08 - PCServer lightweight runtime rollout
+
+- Installed runtime names alone can hide a patch mismatch. The system `dotnet` had ASP.NET Core 8.0.34 alongside .NET and Windows Desktop 8.0.27. `Microsoft.AspNetCore.App.runtimeconfig.json` requires base .NET 8.0.34, and a `hostfxr_initialize_for_runtime_config` probe against PCServer's lightweight runtimeconfig returned framework missing for the system root. The per-user SDK root resolved all three frameworks at 8.0.32. Updating the x64 Windows Desktop Runtime also updates the base runtime.
+
+### 2026-12-08 - Default PCServer build publishes both versions
+
+- `MyHID/PCServer/build.ps1` now publishes the self-contained and framework-dependent versions sequentially by default. They share the same MSBuild intermediates, so keep the publish calls sequential. The root launcher marker still selects the self-contained folder. Use `-FrameworkDependent` for a lightweight-only build.
+
+### 2026-12-08 - One-field PCServer pairing
+
+- The desktop Pairing tab takes one `MYHID1-` invitation. `PeerLink` encodes the address bytes, SHA-256 TLS certificate fingerprint and one-time secret inside the code. The persisted credentials and peer handshake stay compatible with existing paired PCs. The desktop smoke test catches extra fields and the in-memory peer test parses the generated code before checking the authenticated connection.
+
+### 2026-12-08 - PCServer framework-dependent build
+
+- `MyHID/PCServer/build.ps1 -FrameworkDependent` published a 15.4 MiB `out-lite` beside the 200 MiB self-contained `out`. The smaller build retains the web assets and expects x64 .NET 8 Windows Desktop and ASP.NET Core runtimes. Leave `build-output.txt` pointing at the self-contained build so the root launcher still works without system-wide runtime installs.
+
+### 2026-12-08 - PCServer hardware MIDI capture
+
+- The device list and Simulate MIDI could work while hardware notes never reached learn. In `MyHID/PCServer/WindowsCapture.cs`, `MidiCapture.OnMidi` must decode WinMM `MIM_DATA` (0x3C3). `MIM_LONGDATA` (0x3C4) carries a buffer pointer. The PCServer test project exercises the actual callback with packed note, control change and program change messages, and rejects long data.
+
+### 2026-12-08 - PCServer dark-mode tab text
+
+- A light Windows accent exposed black text on the dark MIDI panel. The WPF `TabItem.Foreground` trigger reached the selected tab's content through property inheritance. In `MyHID/PCServer/Theme.xaml`, apply `OnAccentBrush` to the header presenter only. The desktop smoke test forces a dark panel and a light accent and checks the foregrounds of both the MIDI status and selected header.
+
+### 2026-12-08 - PCServer build, Windows theme and MIDI learning
+
+- Build the self-contained Windows app with `powershell -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The script finds the per-user SDK when the system dotnet has no SDK and preserves an existing `PCServer/config.json`. A loaded `out/PCServer.dll` blocked in-place publish. The script now checks for the lock and successfully used `out-next`, with `build-output.txt` directing the launcher to the successful build.
+- Repository launches share `MyHID/PCServer/config.json` regardless of whether the executable is under bin or out. A standalone copy stores it beside the executable. Preserve the split between `Configuration.Change` for mappings and `ChangePairing` for credentials in the user app data. PhoneButtons layout/button/assignment routes already call `Change`.
+- Use the PCServer test project to exercise the WPF tabs and theme resources, MIDI learn and keyboard press/down/up routing, and PhoneButtons file persistence. A test that required PhoneButtons to save to config.json failed against the old settings.json path before the change.
 
 ### 2026-12-08 - ListOfLists matching info caret
 - User superseded the earlier oversized caret request: section-toggle now uses variant="info" (inner btn-info), and the caret inherits the SAME font-size as pencil and trash-can. Removed the section-toggle icon font-size override from editor-styles.js. Equal square buttons remain 2px shorter than the description field. Do not restore the old 1.6-times-h2 caret rule.

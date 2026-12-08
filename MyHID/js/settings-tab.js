@@ -60,10 +60,21 @@ function serverAddressChanged() {
 
 function restoreServerAddress() {
   var addr = document.getElementById("serverAddressInput");
-  if (addr) addr.value = myhidServerAddress();
   var port = document.getElementById("serverPortInput");
-  if (port) port.value = myhidServerPort();
   var https = document.getElementById("serverHttps");
+  if (window.myhidPCServer) {
+    if (addr) { addr.value = location.hostname; addr.readOnly = true; }
+    if (port) { port.value = location.port; port.readOnly = true; }
+    if (https) {
+      https.checked = location.protocol === "https:";
+      https.setAttribute("disabled", "");
+    }
+    var scan = document.getElementById("btnScanServerQr");
+    if (scan) scan.hidden = true;
+    return;
+  }
+  if (addr) addr.value = myhidServerAddress();
+  if (port) port.value = myhidServerPort();
   if (https) https.checked = myhidServerHttps();
 }
 

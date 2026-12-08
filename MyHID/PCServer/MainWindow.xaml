@@ -1,0 +1,157 @@
+<Window x:Class="MyHid.PCServer.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="MyHID PCServer" Width="890" Height="760" MinWidth="680" MinHeight="560"
+ WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="15"
+ Style="{StaticResource {x:Type Window}}"
+ PreviewKeyDown="CaptureMappingKey">
+  <Grid Margin="26,22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel Margin="0,0,0,16">
+      <TextBlock Text="MyHID PCServer" FontSize="30" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Overview" TextWrapping="Wrap" Margin="0,5,0,0"/>
+    </StackPanel>
+    <TabControl Grid.Row="1" SelectionChanged="TabChanged">
+      <TabItem Header="Server">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="18,12">
+            <CheckBox x:Name="EnableReplay" Content="Enable Windows input replay" IsChecked="True" Click="OutputClick"/>
+            <CheckBox x:Name="EnableAxes" Content="Enable HID key mappings for the active layout" Click="OutputClick"/>
+            <CheckBox x:Name="DebugKeys" Content="Log replayed input" Click="OutputClick"/>
+            <TextBlock Text="HID rate limits" FontSize="18" FontWeight="SemiBold" Margin="0,8,0,0"/>
+            <WrapPanel Margin="0,5,0,0">
+              <StackPanel Width="195" Margin="0,0,12,0">
+                <Label Content="Presses per axis per frame" Target="{Binding ElementName=MaxPresses}" Padding="0"/>
+                <TextBox x:Name="MaxPresses"/>
+              </StackPanel>
+              <StackPanel Width="195">
+                <Label Content="Minimum interval (ms)" Target="{Binding ElementName=MinInterval}" Padding="0"/>
+                <TextBox x:Name="MinInterval"/>
+              </StackPanel>
+            </WrapPanel>
+            <Button Content="Save server settings" Click="SaveServerClick" HorizontalAlignment="Left"/>
+            <TextBlock Text="Activity" FontSize="18" FontWeight="SemiBold" Margin="0,8,0,0"/>
+            <ListBox x:Name="Activity" Height="145" AutomationProperties.Name="Activity"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Pairing">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="18,12">
+            <TextBlock Text="Create and copy an invitation on the receiving PC. Paste it on the PC with the input device." TextWrapping="Wrap" Margin="0,4,0,8"/>
+            <Label Content="PC invitation" Target="{Binding ElementName=PeerTicket}" Padding="0"/>
+            <TextBox x:Name="PeerTicket"/>
+            <WrapPanel>
+              <Button Content="Create and copy invitation" Click="InvitePcClick"/>
+              <Button x:Name="PairPcButton" Content="Pair with remote PC" Click="PairPcClick"/>
+              <Button Content="Remove PC pairing" Click="RemovePcClick"/>
+              <Button Content="Test peer" Click="TestPeerClick"/>
+            </WrapPanel>
+            <TextBlock x:Name="PairingStatus" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Mouse">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="18,12">
+            <Label Content="Send mouse input to" Target="{Binding ElementName=MouseDestination}" Padding="0"/>
+            <ComboBox x:Name="MouseDestination" SelectedIndex="0">
+              <ComboBoxItem Content="This PC"/><ComboBoxItem Content="Paired PC"/>
+            </ComboBox>
+            <Label Content="Mouse mode" Target="{Binding ElementName=MouseModeBox}" Padding="0"/>
+            <ComboBox x:Name="MouseModeBox" SelectedIndex="0">
+              <ComboBoxItem Content="Off"/>
+              <ComboBoxItem Content="Monitor · leave the mouse alone"/>
+              <ComboBoxItem Content="Gated · rotate and translate with held buttons"/>
+              <ComboBoxItem Content="Mirror · send pointer, buttons and wheel to paired PC"/>
+            </ComboBox>
+            <Label Content="Mouse device filter (Monitor and Mirror)" Target="{Binding ElementName=MouseFilter}" Padding="0"/>
+            <TextBox x:Name="MouseFilter" ToolTip="Enter part of the hardware path shown below"/>
+            <WrapPanel>
+              <StackPanel Width="180" Margin="0,0,12,0">
+                <Label Content="Rotate button" Target="{Binding ElementName=Rotate}" Padding="0"/>
+                <ComboBox x:Name="Rotate"/>
+              </StackPanel>
+              <StackPanel Width="180">
+                <Label Content="Translate button" Target="{Binding ElementName=Translate}" Padding="0"/>
+                <ComboBox x:Name="Translate"/>
+              </StackPanel>
+            </WrapPanel>
+            <CheckBox x:Name="PassButtons" Content="Let Windows receive the mode buttons"/>
+            <WrapPanel>
+              <Button Content="Apply mouse settings" Click="ApplyMouseClick"/>
+              <Button Content="Stop mouse capture" Click="StopMouseClick"/>
+              <Button Content="Simulate rotation" Click="SimulateMouseClick"/>
+            </WrapPanel>
+            <TextBlock x:Name="MouseStatus" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem x:Name="MidiTab" Header="MIDI">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="18,12">
+            <Label Content="MIDI input" Target="{Binding ElementName=MidiDevice}" Padding="0"/>
+            <ComboBox x:Name="MidiDevice"/>
+            <Label Content="Send MIDI input to" Target="{Binding ElementName=MidiDestination}" Padding="0"/>
+            <ComboBox x:Name="MidiDestination" SelectedIndex="0">
+              <ComboBoxItem Content="This PC"/><ComboBoxItem Content="Paired PC"/>
+            </ComboBox>
+            <WrapPanel>
+              <Button Content="Apply MIDI input settings" Click="ApplyMidiClick"/>
+              <Button Content="Stop MIDI capture" Click="StopMidiClick"/>
+              <Button Content="Simulate MIDI" Click="SimulateMidiClick"/>
+            </WrapPanel>
+            <TextBlock x:Name="MidiStatus" TextWrapping="Wrap"/>
+            <TextBlock Text="MIDI mappings" FontSize="19" FontWeight="SemiBold" Margin="0,15,0,6"/>
+            <ListBox x:Name="MidiList" DisplayMemberPath="Label" Height="110" SelectionChanged="MappingSelected"
+                     AutomationProperties.Name="MIDI mappings"/>
+            <WrapPanel Margin="0,8,0,0">
+              <Button Content="Add MIDI mapping" Click="AddMidiMappingClick"/>
+              <Button x:Name="RemoveMappingButton" Content="Remove mapping" Click="RemoveMidiMappingClick" IsEnabled="False"/>
+              <Button x:Name="CancelLearnButton" Content="Cancel learning" Click="CancelMidiLearnClick" Visibility="Collapsed"/>
+            </WrapPanel>
+            <TextBlock x:Name="LearnStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel x:Name="MappingEditor" Visibility="Collapsed" Margin="0,8,0,0">
+              <WrapPanel>
+                <StackPanel Width="190" Margin="0,0,12,0">
+                  <Label Content="Key" Target="{Binding ElementName=MidiKeys}" Padding="0"/>
+                  <ComboBox x:Name="MidiKeys" DisplayMemberPath="Label" SelectedValuePath="Key"/>
+                </StackPanel>
+                <StackPanel Width="190">
+                  <Label Content="Key action" Target="{Binding ElementName=MidiActions}" Padding="0"/>
+                  <ComboBox x:Name="MidiActions" DisplayMemberPath="Label" SelectedValuePath="Action"/>
+                </StackPanel>
+              </WrapPanel>
+              <WrapPanel>
+                <CheckBox x:Name="MidiCtrl" Content="Ctrl"/><CheckBox x:Name="MidiAlt" Content="Alt"/>
+                <CheckBox x:Name="MidiShift" Content="Shift"/><CheckBox x:Name="MidiWin" Content="Windows"/>
+              </WrapPanel>
+              <WrapPanel>
+                <Button Content="Save mapping" Click="SaveMidiMappingClick"/>
+                <Button Content="Record keyboard key" Click="RecordMidiKeyClick"/>
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="PhoneButtons">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="18,12">
+            <Label Content="Phone-facing server URL" Target="{Binding ElementName=PhoneOrigin}" Padding="0"/>
+            <TextBox x:Name="PhoneOrigin"/>
+            <WrapPanel>
+              <Button Content="Show pairing QR" Click="InvitePhoneClick"/>
+              <Button Content="Remove phone pairing" Click="RemovePhoneClick"/>
+              <Button x:Name="TunnelButton" Content="Start Cloudflare tunnel" Click="ToggleTunnelClick"/>
+              <Button Content="Edit application layouts" Click="EditLayoutsClick"/>
+            </WrapPanel>
+            <TextBlock x:Name="PhoneStatus" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+    <TextBlock Grid.Row="2" x:Name="Status" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
+  </Grid>
+</Window>

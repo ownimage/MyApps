@@ -95,6 +95,7 @@ var myhidSocket = (function () {
       setStatus("connecting", "");
       return ensureIo().then(function (io) {
         socket = io(base || undefined, {
+          ...(window.myhidPCServer ? { transports: ["websocket"] } : {}),
           reconnection: true,
           reconnectionDelay: 500,
           reconnectionDelayMax: 5000,
@@ -118,7 +119,7 @@ var myhidSocket = (function () {
     },
 
     emit: function (event, data) {
-      if (!socket) return false;
+      if (!socket || (window.myhidPCServer && !socket.connected)) return false;
       socket.emit(event, data);
       return true;
     },

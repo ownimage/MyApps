@@ -16,6 +16,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   renderMain();
   bindSocketUi();
+  var captureMenu = document.getElementById("myhidLegacyMouseCaptureMenu");
+  if (window.myhidPCServer && captureMenu) captureMenu.hidden = true;
 
   // Shared image library + picker, used by the Button editor's image field.
   if (typeof seedSampleImages === "function") seedSampleImages();

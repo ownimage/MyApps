@@ -1,0 +1,9 @@
+bin/
+obj/
+out/
+out-next/
+out-lite/
+out-lite-next/
+/build-output.txt
+/config.json
+/config.json.tmp
