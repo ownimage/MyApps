@@ -2,6 +2,7 @@
 setlocal
 set "PCROOT=%~dp0MyHID\PCServer"
 set "PCSERVER=%PCROOT%\out\PCServer.exe"
+findstr /x /i /c:"out-next" "%PCROOT%\build-output.txt" >nul 2>nul && set "PCSERVER=%PCROOT%\out-next\PCServer.exe"
 if exist "%PCSERVER%" (
   start "" "%PCSERVER%"
   exit /b 0

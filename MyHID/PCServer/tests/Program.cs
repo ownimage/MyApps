@@ -22,7 +22,6 @@ var memory = new MemoryTransport();
 try
 {
     CheckDesktop();
-    CheckMouseProbe();
     CheckMidiDeviceCallback();
     var config = new Configuration(folder);
     var transitions = new ConcurrentQueue<(OutputCode Code, bool Down)>();
@@ -53,39 +52,9 @@ try
         using var phoneTransport = Transport();
         phoneTransport.CookieContainer = cookies;
         using var browser = new HttpClient(phoneTransport, disposeHandler: false) { BaseAddress = new(origin) };
-        Require((await browser.GetAsync("/MyHID/editor", token)).StatusCode == HttpStatusCode.Forbidden,
-            "desktop editor requires a PCServer launch");
         Require((await browser.GetAsync("/api/layouts", token)).StatusCode == HttpStatusCode.Forbidden, "unpaired API blocked");
-        using var unpairedPage = await browser.GetAsync("/MyHID/", token);
-        Require(unpairedPage.StatusCode == HttpStatusCode.Forbidden &&
-            (await unpairedPage.Content.ReadAsStringAsync(token)).Contains("Show pairing QR"),
-            "unpaired phone gets pairing instructions instead of attempting a socket connection");
-        Require((await browser.GetAsync("/socket.io?EIO=4&transport=polling", token)).StatusCode == HttpStatusCode.Forbidden,
-            "Socket.IO endpoint without trailing slash still requires pairing");
+        Require((await browser.GetStringAsync("/MyHID/", token)).Contains("window.myhidPCServer = true"), "PCServer phone mode");
         Require((await browser.GetStringAsync("/MyHID/js/socket.js", token)).Contains("websocket"), "published phone assets");
-        using var editorTransport = Transport();
-        editorTransport.AllowAutoRedirect = false;
-        using var editor = new HttpClient(editorTransport, disposeHandler: false) { BaseAddress = new(origin) };
-        string editorLink = service.CreateEditorAddress();
-        using var nonlocal = new HttpRequestMessage(HttpMethod.Get, editorLink);
-        nonlocal.Headers.Host = "phone.example:5000";
-        Require((await editor.SendAsync(nonlocal, token)).StatusCode == HttpStatusCode.Forbidden,
-            "desktop editor cannot be opened through the phone origin");
-        using var openedEditor = await editor.GetAsync(editorLink, token);
-        Require(openedEditor.StatusCode == HttpStatusCode.Redirect &&
-            openedEditor.Headers.Location?.OriginalString == "/MyHID/editor", "desktop link opens the editor and clears its ticket");
-        Require((await editor.GetAsync(editorLink, token)).StatusCode == HttpStatusCode.Forbidden,
-            "desktop editor ticket can only be used once");
-        string editorPage = await editor.GetStringAsync("/MyHID/editor", token);
-        Require(editorPage.Contains("window.myhidPCServerEditor = true") &&
-            !editorPage.Contains(">Launch</a>"), "editor uses PhoneButtons with the app launcher removed");
-        Require((await editor.PostAsJsonAsync("/api/save-layout",
-            new { key = "desktop-test", displayName = "Desktop test", rows = 3 }, token)).IsSuccessStatusCode,
-            "desktop editor can save a layout without pairing a phone");
-        Require((await editor.GetAsync("/socket.io/?EIO=4&transport=websocket", token)).StatusCode == HttpStatusCode.Forbidden &&
-            !service.Paired, "desktop editor neither consumes phone pairing nor grants input replay");
-        Require((await editor.GetAsync("/PlanMyDay/", token)).StatusCode == HttpStatusCode.NotFound,
-            "PCServer does not serve other MyApps applications");
         var qr = await browser.GetStringAsync("/phone-qr", token);
         Require(qr.Contains("new QRCode"), "QR page served");
 
@@ -94,12 +63,6 @@ try
         pair.Headers.Add("X-MyHID-Invitation", invitation.Fragment[1..]);
         using var paired = await browser.SendAsync(pair, token);
         Require(paired.IsSuccessStatusCode, "phone accepts invitation");
-        string? phonePage = (string?)JsonNode.Parse(await paired.Content.ReadAsStringAsync(token))?["open"];
-        Require(phonePage == "/MyHID/connect", "QR pairing opens a fresh PCServer-specific page");
-        using var pairedPage = await browser.GetAsync(phonePage, token);
-        string pairedHtml = await pairedPage.Content.ReadAsStringAsync(token);
-        Require(pairedPage.Headers.CacheControl?.NoStore == true && pairedHtml.Contains("window.myhidPCServer = true") &&
-            !pairedHtml.Contains(">Launch</a>"), "paired phone gets the uncached PCServer page without the app launcher");
         Require((await browser.GetAsync("/api/layouts", token)).IsSuccessStatusCode, "paired phone may read layouts");
         using var copied = new HttpRequestMessage(HttpMethod.Post, "/pair");
         copied.Headers.Add("X-MyHID-Invitation", invitation.Fragment[1..]);
@@ -116,7 +79,6 @@ try
             new { layout = "test", index = 2, name = "Test button", key = "F13", press = "hold" }, token)).IsSuccessStatusCode,
             "layout button save");
         var layouts = JsonNode.Parse(await browser.GetStringAsync("/api/layouts", token))!["layouts"]!.AsArray();
-        Require(layouts.Any(layout => (string?)layout?["key"] == "desktop-test"), "phone sees layouts saved by the desktop browser");
         Require(layouts.Single(x => (string?)x?["key"] == "test")?["buttons"]?[2]?["name"]?.GetValue<string>() ==
             "Test button", "saved button visible");
         Require((await browser.PostAsJsonAsync("/api/save-app-layout",
@@ -273,29 +235,6 @@ try
         Require(frames.Count == beforeLongData, "WinMM long data is not decoded as a short MIDI message");
     }
 
-    static void CheckMouseProbe()
-    {
-        const string first = "mouse-a", second = "mouse-a-extended";
-        var probe = new MouseProbe();
-        probe.Begin(MouseProbeKind.Identify, first, exact: true, now: 0);
-        probe.Observe(first, 1000, 0, 0, now: 200);
-        probe.Observe(first, 20, 0, 0, now: 260);
-        probe.Observe(second, -20, 20, 0, now: 500);
-        Require(probe.Poll(600) is null && probe.Poll(1160) == new MouseProbe.Result(MouseProbeKind.Identify, second),
-            "Identify ignores the start click, samples every mouse, and selects the one that moved most");
-
-        probe.Begin(MouseProbeKind.Rotate, first, exact: true, now: 0);
-        probe.Observe(second, 0, 0, 1 << 6, now: 300);
-        probe.Observe(first, 0, 0, 1, now: 400);
-        Require(probe.Poll(450) is null, "button learn ignores other mice and left clicks");
-        probe.Observe(first, 0, 0, 1 << 8, now: 500);
-        Require(probe.Poll(500) == new MouseProbe.Result(MouseProbeKind.Rotate, first, 5), "button learn reports MB5");
-        probe.Begin(MouseProbeKind.Identify, "", exact: false, now: 0);
-        Require(probe.Poll(8000) == new MouseProbe.Result(MouseProbeKind.Identify, null), "identify times out without motion");
-        Require(MouseProbe.MatchesDevice(second, first, exact: false) && !MouseProbe.MatchesDevice(second, first, exact: true),
-            "exact dropdown selections distinguish devices and old substring filters still work");
-    }
-
     static void CheckDesktop()
     {
         Exception? error = null;
@@ -313,10 +252,6 @@ try
                 var pairingPanel = (StackPanel)((ScrollViewer)((TabItem)tabs.Items[1]).Content).Content;
                 Require(pairingPanel.Children.OfType<TextBox>().Select(field => field.Name)
                     .SequenceEqual(new[] { "PeerTicket" }), "PC pairing has one invitation field");
-                Require(window.FindName("MouseFilter") is ComboBox &&
-                    window.FindName("IdentifyMouse") is Button &&
-                    window.FindName("LearnRotate") is Button && window.FindName("LearnTranslate") is Button,
-                    "Mouse tab offers a device dropdown, Identify, and both button learners");
                 Require(app.Resources["PageBrush"] is System.Windows.Media.SolidColorBrush &&
                     app.Resources["AccentBrush"] is System.Windows.Media.SolidColorBrush, "Windows theme resources loaded");
                 app.Resources["SurfaceBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 40, 40));

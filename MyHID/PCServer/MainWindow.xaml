@@ -53,7 +53,7 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem x:Name="MouseTab" Header="Mouse">
+      <TabItem Header="Mouse">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="18,12">
             <Label Content="Send mouse input to" Target="{Binding ElementName=MouseDestination}" Padding="0"/>
@@ -67,28 +67,19 @@
               <ComboBoxItem Content="Gated · rotate and translate with held buttons"/>
               <ComboBoxItem Content="Mirror · send pointer, buttons and wheel to paired PC"/>
             </ComboBox>
-            <Label Content="Mouse device" Target="{Binding ElementName=MouseFilter}" Padding="0"/>
-            <ComboBox x:Name="MouseFilter" DisplayMemberPath="Label"/>
-            <WrapPanel>
-              <Button x:Name="IdentifyMouse" Content="Identify mouse" Click="IdentifyMouseClick"/>
-              <Button Content="Refresh mice" Click="RefreshMiceClick"/>
-              <Button x:Name="CancelMouseProbe" Content="Cancel" Click="CancelMouseProbeClick" Visibility="Collapsed"/>
-            </WrapPanel>
-            <TextBlock x:Name="MouseProbeStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Label Content="Mouse device filter (Monitor and Mirror)" Target="{Binding ElementName=MouseFilter}" Padding="0"/>
+            <TextBox x:Name="MouseFilter" ToolTip="Enter part of the hardware path shown below"/>
             <WrapPanel>
               <StackPanel Width="180" Margin="0,0,12,0">
                 <Label Content="Rotate button" Target="{Binding ElementName=Rotate}" Padding="0"/>
                 <ComboBox x:Name="Rotate"/>
-                <Button x:Name="LearnRotate" Content="Learn rotate button" Click="LearnRotateClick"/>
               </StackPanel>
               <StackPanel Width="180">
                 <Label Content="Translate button" Target="{Binding ElementName=Translate}" Padding="0"/>
                 <ComboBox x:Name="Translate"/>
-                <Button x:Name="LearnTranslate" Content="Learn translate button" Click="LearnTranslateClick"/>
               </StackPanel>
             </WrapPanel>
             <CheckBox x:Name="PassButtons" Content="Let Windows receive the mode buttons"/>
-            <TextBlock Text="In Gated mode, choosing one mouse keeps its normal Windows pointer and button events active." TextWrapping="Wrap" Margin="0,0,0,8"/>
             <WrapPanel>
               <Button Content="Apply mouse settings" Click="ApplyMouseClick"/>
               <Button Content="Stop mouse capture" Click="StopMouseClick"/>

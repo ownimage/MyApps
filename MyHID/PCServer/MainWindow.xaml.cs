@@ -124,7 +124,7 @@ public partial class MainWindow : Window
             MouseDestination.SelectedIndex = Configuration.Bool(capture?["mouseRemote"], oldRemote) ? 1 : 0;
             MidiDestination.SelectedIndex = Configuration.Bool(capture?["midiRemote"], oldRemote) ? 1 : 0;
             MouseModeBox.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["mode"], 0), 0, 3);
-            RefreshMouseDevices(Configuration.Text(capture?["filter"]), Configuration.Bool(capture?["exactMouseFilter"]));
+            MouseFilter.Text = Configuration.Text(capture?["filter"]);
             Rotate.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["rotate"], 4), 1, 5) - 1;
             Translate.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["translate"], 5), 1, 5) - 1;
             PassButtons.IsChecked = Configuration.Bool(capture?["passButtons"]);
@@ -152,7 +152,6 @@ public partial class MainWindow : Window
             Say("Gated capture stopped after the paired PC disconnected. Apply settings to resume.");
         }
         _mouse?.Tick();
-        if (_mouse?.Probe.Poll(Environment.TickCount64) is { } mouseResult) ShowMouseProbeResult(mouseResult);
         bool overflow = Interlocked.Exchange(ref _midiOverflow, 0) != 0;
         while (_midiQueue.TryDequeue(out var frame))
         {
@@ -175,7 +174,6 @@ public partial class MainWindow : Window
         {
             _nextDevices = now + 1000;
             RefreshMidi(MidiDevice.SelectedItem as string ?? "");
-            if (MouseTab.IsSelected && !MouseFilter.IsDropDownOpen) RefreshMouseDevices();
         }
         if (_serverStarted && now >= _nextReconnect)
         {
@@ -199,89 +197,6 @@ public partial class MainWindow : Window
             MidiDevice.ItemsSource = names;
         MidiDevice.SelectedItem = selected;
         _midi.Refresh(devices);
-    }
-
-    private sealed record MouseChoice(string Label, string Filter, bool Exact);
-    private static readonly MouseChoice AllMice = new("All mice", "", false);
-
-    private void RefreshMouseDevices(string? filter = null, bool exact = false)
-    {
-        if (_mouse is null) return;
-        var selected = MouseFilter.SelectedItem as MouseChoice ?? AllMice;
-        filter ??= selected.Filter;
-        if (filter == selected.Filter) exact |= selected.Exact;
-        var devices = _mouse.Devices();
-        var choices = new List<MouseChoice> { AllMice };
-        choices.AddRange(devices.Select((device, index) => new MouseChoice($"{index + 1}. {device.Name}", device.Path, true)));
-        if (filter.Length > 0)
-        {
-            var matching = choices.Skip(1).Where(choice => MouseProbe.MatchesDevice(choice.Filter, filter, exact)).ToArray();
-            if (matching.Length == 1) selected = matching[0];
-            else
-            {
-                selected = new(exact ? $"Disconnected mouse ({filter})" : $"Saved hardware filter ({filter})", filter, exact);
-                choices.Add(selected);
-            }
-        }
-        else selected = AllMice;
-
-        if (MouseFilter.ItemsSource is not IEnumerable<MouseChoice> previous || !previous.SequenceEqual(choices))
-            MouseFilter.ItemsSource = choices;
-        MouseFilter.SelectedItem = selected;
-    }
-
-    private void RefreshMiceClick(object sender, RoutedEventArgs args) => Guard(() => RefreshMouseDevices());
-    private void IdentifyMouseClick(object sender, RoutedEventArgs args) => BeginMouseProbe(MouseProbeKind.Identify);
-    private void LearnRotateClick(object sender, RoutedEventArgs args) => BeginMouseProbe(MouseProbeKind.Rotate);
-    private void LearnTranslateClick(object sender, RoutedEventArgs args) => BeginMouseProbe(MouseProbeKind.Translate);
-
-    private void BeginMouseProbe(MouseProbeKind kind) => Guard(() =>
-    {
-        if (_activeMouseMode != MouseMode.Off)
-            throw new InvalidOperationException("Stop mouse capture before identifying a mouse or learning a button.");
-        RefreshMouseDevices();
-        var selected = MouseFilter.SelectedItem as MouseChoice ?? AllMice;
-        _mouse!.Probe.Begin(kind, selected.Filter, selected.Exact, Environment.TickCount64);
-        MouseProbeStatus.Text = kind == MouseProbeKind.Identify
-            ? "Move the mouse you want to select."
-            : "Press the middle, Back or Forward button on the selected mouse.";
-        CancelMouseProbe.Visibility = Visibility.Visible;
-    });
-
-    private void CancelMouseProbeClick(object sender, RoutedEventArgs args) => CancelMouseIdentification();
-
-    private void CancelMouseIdentification()
-    {
-        _mouse?.Probe.Cancel();
-        MouseProbeStatus.Text = "";
-        CancelMouseProbe.Visibility = Visibility.Collapsed;
-    }
-
-    private void ShowMouseProbeResult(MouseProbe.Result result)
-    {
-        CancelMouseProbe.Visibility = Visibility.Collapsed;
-        if (result.Path is null)
-        {
-            MouseProbeStatus.Text = result.Kind == MouseProbeKind.Identify
-                ? "No mouse movement detected. Try Identify mouse again."
-                : "No supported button detected. Try learning the button again.";
-            return;
-        }
-        if (result.Kind == MouseProbeKind.Identify)
-        {
-            RefreshMouseDevices(result.Path, exact: true);
-            MouseProbeStatus.Text = $"Identified {(MouseFilter.SelectedItem as MouseChoice)?.Label}. Apply mouse settings to use it.";
-            return;
-        }
-        var target = result.Kind == MouseProbeKind.Rotate ? Rotate : Translate;
-        var other = result.Kind == MouseProbeKind.Rotate ? Translate : Rotate;
-        if (other.SelectedIndex == result.Button - 1)
-        {
-            MouseProbeStatus.Text = "That button is already assigned to the other mode.";
-            return;
-        }
-        target.SelectedIndex = result.Button - 1;
-        MouseProbeStatus.Text = $"Learned {target.SelectedItem}. Apply mouse settings to use it.";
     }
 
     private void Publish(InputFrame frame)
@@ -311,14 +226,12 @@ public partial class MainWindow : Window
         bool remote = MouseDestination.SelectedIndex == 1;
         bool passButtons = PassButtons.IsChecked == true;
         int rotate = Rotate.SelectedIndex + 1, translate = Translate.SelectedIndex + 1;
-        var mouse = MouseFilter.SelectedItem as MouseChoice ?? AllMice;
+        string filter = MouseFilter.Text.Trim();
         if (rotate == translate) throw new ArgumentException("Choose different buttons for rotate and translate.");
         if (mode == MouseMode.Mirror && !remote) throw new ArgumentException("Mirror mode needs the paired PC as its destination.");
         if (mode == MouseMode.Gated && remote && !_peer.Connected) throw new ArgumentException("Connect the paired PC before enabling Gated mode.");
         CaptureTick();
-        _mouse!.Configure(mode, rotate, translate, passButtons, mouse.Filter, mouse.Exact);
-        MouseProbeStatus.Text = "";
-        CancelMouseProbe.Visibility = Visibility.Collapsed;
+        _mouse!.Configure(mode, rotate, translate, passButtons, filter);
         _activeMouseMode = mode;
         _mouseRemote = remote;
         if (remote) _peer.Reconnect();
@@ -327,8 +240,7 @@ public partial class MainWindow : Window
             var capture = Configuration.Object(root, "capture");
             capture["mouseRemote"] = remote;
             capture["mode"] = (int)mode;
-            capture["filter"] = mouse.Filter;
-            capture["exactMouseFilter"] = mouse.Exact;
+            capture["filter"] = filter;
             capture["rotate"] = rotate;
             capture["translate"] = translate;
             capture["passButtons"] = passButtons;
@@ -358,7 +270,6 @@ public partial class MainWindow : Window
     private void StopMouse()
     {
         _mouse?.Configure(MouseMode.Off, 4, 5, false, "");
-        CancelMouseIdentification();
         _activeMouseMode = MouseMode.Off;
         MouseModeBox.SelectedIndex = 0;
     }
@@ -493,9 +404,43 @@ public partial class MainWindow : Window
 
     private void EditLayoutsClick(object sender, RoutedEventArgs args) => Guard(() =>
     {
-        RequireServer();
-        Open(_phone.CreateEditorAddress());
-        Say("PhoneButtons layout editor opened in the browser.");
+        var editor = new TextBox { AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8) };
+        var panel = new DockPanel { Margin = new Thickness(16) };
+        var save = new Button { Content = "Save layouts", Padding = new Thickness(12, 6, 12, 6) };
+        DockPanel.SetDock(save, Dock.Bottom);
+        panel.Children.Add(save);
+        panel.Children.Add(editor);
+        var dialog = new Window { Owner = this, Title = "Application layouts and assignments",
+            Width = 740, Height = 600, Content = panel, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        dialog.SourceInitialized += (_, _) => WindowsTheme.Apply(dialog);
+        editor.Text = _config.Read(root => new JsonObject
+        {
+            ["layouts"] = root["layouts"]?.DeepClone(), ["app-layouts"] = root["app-layouts"]?.DeepClone()
+        }.ToJsonString(Configuration.Json));
+        save.Click += (_, _) =>
+        {
+            try
+            {
+                var data = JsonNode.Parse(editor.Text)?.AsObject();
+                if (data?["layouts"] is not JsonObject layouts || data["app-layouts"] is not JsonObject assignments ||
+                    layouts.Any(entry => entry.Value is not JsonObject layout ||
+                        layout["hid"] is not (null or JsonObject) || layout["hid"]?["axes"] is not (null or JsonObject) ||
+                        (layout["hid"]?["axes"] is JsonObject axes && axes.Any(axis => axis.Value is not JsonObject))) ||
+                    assignments.Any(entry => entry.Value is not JsonValue value || !value.TryGetValue<string>(out _)))
+                    throw new ArgumentException("Enter valid layouts and app-layouts objects.");
+                _config.Change(root =>
+                {
+                    root["layouts"] = layouts.DeepClone();
+                    root["app-layouts"] = assignments.DeepClone();
+                });
+                _router.Refresh();
+                dialog.Close();
+                Say("Layouts saved.");
+            }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, dialog.Title); }
+        };
+        dialog.ShowDialog();
     });
 
     private sealed record ActionOption(string Label, MidiAction Action);
@@ -670,9 +615,8 @@ public partial class MainWindow : Window
 
     private void TabChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (!_ready || args.OriginalSource != sender || sender is not TabControl tabs) return;
-        if (tabs.SelectedItem != MidiTab && (_learn.Active || _recordKey)) CancelMidiLearnClick(this, args);
-        if (tabs.SelectedItem != MouseTab && _mouse?.Probe.Active == true) CancelMouseIdentification();
+        if (!_ready || args.OriginalSource != sender || sender is not TabControl tabs || tabs.SelectedItem == MidiTab) return;
+        if (_learn.Active || _recordKey) CancelMidiLearnClick(this, args);
     }
     private nint PanicHook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {

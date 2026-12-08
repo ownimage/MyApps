@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$FrameworkDependent)
 
 $ErrorActionPreference = 'Stop'
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -11,58 +11,46 @@ if (!(Test-Path -LiteralPath $dotnetPath -PathType Leaf) -or !(& $dotnetPath --l
     throw 'Install the .NET 8 SDK before building PCServer.'
 }
 
-$root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
-$project = Join-Path $root 'PCServer.csproj'
-$output = Join-Path $root 'out'
-$nonce = [Guid]::NewGuid().ToString('N')
-$stage = Join-Path $root ".publish-$nonce"
-$backup = Join-Path $root ".previous-$nonce"
-
-function Assert-BuildDirectory([string]$path) {
-    if (!(Test-Path -LiteralPath $path)) { return }
-    $item = Get-Item -LiteralPath $path -Force
-    if (!$item.PSIsContainer -or $item.Parent.FullName -ne $root -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Unexpected build directory: $path"
+function Test-PublishSlot([string]$slot) {
+    foreach ($name in 'PCServer.exe', 'PCServer.dll') {
+        $file = Join-Path (Join-Path $PSScriptRoot $slot) $name
+        if (!(Test-Path -LiteralPath $file)) { continue }
+        try {
+            $stream = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+            $stream.Dispose()
+        }
+        catch [IO.IOException] { return $false }
     }
+    return $true
 }
 
-function Remove-BuildDirectory([string]$path) {
-    Assert-BuildDirectory $path
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+function Get-PublishSlot([string]$baseSlot) {
+    if (Test-PublishSlot $baseSlot) { return $baseSlot }
+    $nextSlot = "$baseSlot-next"
+    if (Test-PublishSlot $nextSlot) { return $nextSlot }
+    throw "Both $baseSlot build folders are in use. Close PCServer and run the build again."
 }
 
-Assert-BuildDirectory $output
-try {
-    & $dotnetPath publish $project -c Release -r win-x64 --self-contained false -o $stage
-    if ($LASTEXITCODE -ne 0) { throw "PCServer publish failed (exit $LASTEXITCODE)." }
-
-    $portableConfig = Join-Path $output 'config.json'
-    if (Test-Path -LiteralPath $portableConfig -PathType Leaf) {
-        Copy-Item -LiteralPath $portableConfig -Destination (Join-Path $stage 'config.json')
-    }
-
-    if (Test-Path -LiteralPath $output) {
-        try { Move-Item -LiteralPath $output -Destination $backup }
-        catch { throw "Could not replace $output. Close the copy of PCServer using it. $($_.Exception.Message)" }
-    }
-    try { Move-Item -LiteralPath $stage -Destination $output }
-    catch {
-        if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $output }
-        throw
-    }
-}
-finally { Remove-BuildDirectory $stage }
-
-foreach ($previous in (Get-ChildItem -LiteralPath $root -Directory -Force -Filter '.previous-*')) {
-    if ($previous.Name -notmatch '^\.previous-[0-9a-f]{32}$') { continue }
-    try { Remove-BuildDirectory $previous.FullName }
-    catch { Write-Warning "Could not clean up the previous build at $($previous.FullName). The next build will retry. $($_.Exception.Message)" }
+function Publish-PCServer([string]$slot, [string]$selfContained) {
+    $output = Join-Path $PSScriptRoot $slot
+    & $dotnetPath publish $project -c Release -r win-x64 --self-contained $selfContained -o $output
+    if ($LASTEXITCODE -ne 0) { throw "PCServer publish to $slot failed (exit $LASTEXITCODE)." }
+    Write-Host "PCServer built at $(Join-Path $output 'PCServer.exe')"
 }
 
-$config = Join-Path $root 'config.json'
+$project = Join-Path $PSScriptRoot 'PCServer.csproj'
+$liteSlot = Get-PublishSlot 'out-lite'
+if (!$FrameworkDependent) {
+    $fullSlot = Get-PublishSlot 'out'
+    Publish-PCServer $fullSlot 'true'
+}
+Publish-PCServer $liteSlot 'false'
+
+$config = Join-Path $PSScriptRoot 'config.json'
 $oldConfig = Join-Path $env:LOCALAPPDATA 'MyHID\PCServer\settings.json'
 if (!(Test-Path -LiteralPath $config) -and !(Test-Path -LiteralPath $oldConfig)) {
-    Copy-Item -LiteralPath (Join-Path $output 'defaults.json') -Destination $config
+    Copy-Item -LiteralPath (Join-Path (Join-Path $PSScriptRoot $liteSlot) 'defaults.json') -Destination $config
 }
-Write-Host "PCServer built at $(Join-Path $output 'PCServer.exe')"
+if (!$FrameworkDependent) {
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot 'build-output.txt') -Value $fullSlot -Encoding ASCII
+}

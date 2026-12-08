@@ -11,7 +11,9 @@ powershell -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1
 .\StartMyHIDServer.cmd
 ```
 
-The script builds one lightweight package in `out`, including PhoneButtons. Close any copy running from that folder before rebuilding. To install on a second Windows PC, copy the whole `out` folder and run `PCServer.exe` with the x64 .NET 8 Windows Desktop Runtime and ASP.NET Core Runtime installed. If both frameworks come from a per-user SDK, use its `dotnet.exe` to run `PCServer.dll` directly. The desktop app follows Windows app light/dark mode, accent colour and contrast themes.
+The script checks for both a standard and a per-user .NET SDK. It builds the self-contained version in `out` and the lightweight version in `out-lite`. If either folder is in use, the script uses its matching `-next` folder. Both versions include PhoneButtons. To install on a second Windows PC, copy the whole folder for the version you want and run `PCServer.exe`. The desktop app follows Windows app light/dark mode, accent colour and contrast themes.
+
+Pass `-FrameworkDependent` to build only the lightweight version. Run its `PCServer.exe` on a PC with the x64 .NET 8 Windows Desktop Runtime and ASP.NET Core Runtime installed. If both frameworks come from a per-user SDK, use its `dotnet.exe` to run `PCServer.dll` directly. The root launcher uses the latest self-contained build.
 
 The repository build reads and writes `MyHID/PCServer/config.json`. A standalone copy uses `config.json` alongside the executable. This file contains MIDI mappings, HID axis mappings, PhoneButtons layouts and application assignments. PhoneButtons saves to the same file as the desktop app. The first launch imports settings from the previous PCServer version when available, or uses the bundled defaults from the legacy server. Pairing credentials are stored separately in the Windows user's app data.
 
@@ -23,9 +25,7 @@ Close the legacy server and capture programs before starting PCServer. PCServer 
 2. **Gated** uses Back/Forward by default. Hold Back for rotation or Forward for translation. The receiver uses the active application's six-axis layout.
 3. On **MIDI**, select the input device and **This PC**, then apply the settings. **Simulate MIDI** sends note 60 on channel 1.
 
-Select a device or **All mice** in the **Mouse device** dropdown. To find a device, stop capture, click **Identify mouse**, and move that mouse. **Learn rotate button** and **Learn translate button** listen for the middle, Back or Forward button while capture is stopped. Click **Apply mouse settings** to use the selections.
-
-**Monitor** displays hardware paths, deltas, wheel and button data. **Mirror** sends relative movement, up to five buttons, and both wheels to the paired PC while leaving the source mouse active. In **Gated**, **All mice** uses the Windows hook to suppress normal pointer and wheel events while a mode button is held. Choosing one mouse filters the mappings to that mouse and leaves normal Windows pointer and button events active. MIDI supports channel messages and system short-message monitoring. SysEx buffers and MIDI output are outside the capture path.
+**Monitor** displays hardware paths, deltas, wheel and button data. **Mirror** sends relative movement, up to five buttons, both wheels and leaves the source mouse active. It is for the **Paired PC** destination. **Gated** suppresses ordinary pointer and wheel events while a mode button is held. Windows Raw Input consumers can still see the physical reports, and the hook gates across all attached mice. Device filtering is available in Monitor and Mirror. MIDI supports channel messages and system short-message monitoring. SysEx buffers and MIDI output are outside the capture path.
 
 ### Learn a MIDI mapping
 
@@ -44,13 +44,11 @@ PCServer keeps one PC peer and one phone pairing concurrently. The capturing PC 
 
 ## Phone Buttons
 
-On the receiving PC, open **PhoneButtons** and choose **Show pairing QR**. Scan it with the phone camera, open the invitation in the browser you want to use, and tap **Pair phone**. This opens the live PCServer page in that browser. The browser gets its own pairing, independent of the PC connection.
-
-From PhoneButtons hosted by MyApps, **Settings → Server → Scan QR** also opens the PCServer invitation. The address and invitation stay together so the browser can complete pairing on the PCServer page.
+On the receiving PC, open **PhoneButtons** and choose **Show pairing QR**. Scan it with the phone camera and tap **Pair phone** in the browser. The browser gets its own pairing, independent of the PC connection.
 
 The LAN URL works on a trusted same-network connection. For HTTPS, choose **Start Cloudflare tunnel** before showing the QR, or enter your existing named tunnel's HTTPS origin. The named tunnel must point to `http://127.0.0.1:5000`. Set `MYHID_CLOUDFLARED` to the executable path if needed. A new quick tunnel has a new browser origin, so remove the previous phone pairing before issuing a new QR for that address. The PC link stays on the LAN.
 
-The phone app supports button presses, press-and-hold, foreground layouts and the existing application and layout editors. On the PCServer machine, **PhoneButtons → Edit application layouts** opens the web editor in the desktop browser independently of phone pairing. PCServer serves PhoneButtons and its shared assets.
+The phone app supports button presses, press-and-hold, foreground layouts and the existing application and layout editors. The Windows **PhoneButtons** tab also exposes **Edit application layouts** for local JSON editing.
 
 ## Verify
 
