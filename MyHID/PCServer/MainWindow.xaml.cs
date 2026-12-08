@@ -493,43 +493,9 @@ public partial class MainWindow : Window
 
     private void EditLayoutsClick(object sender, RoutedEventArgs args) => Guard(() =>
     {
-        var editor = new TextBox { AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8) };
-        var panel = new DockPanel { Margin = new Thickness(16) };
-        var save = new Button { Content = "Save layouts", Padding = new Thickness(12, 6, 12, 6) };
-        DockPanel.SetDock(save, Dock.Bottom);
-        panel.Children.Add(save);
-        panel.Children.Add(editor);
-        var dialog = new Window { Owner = this, Title = "Application layouts and assignments",
-            Width = 740, Height = 600, Content = panel, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        dialog.SourceInitialized += (_, _) => WindowsTheme.Apply(dialog);
-        editor.Text = _config.Read(root => new JsonObject
-        {
-            ["layouts"] = root["layouts"]?.DeepClone(), ["app-layouts"] = root["app-layouts"]?.DeepClone()
-        }.ToJsonString(Configuration.Json));
-        save.Click += (_, _) =>
-        {
-            try
-            {
-                var data = JsonNode.Parse(editor.Text)?.AsObject();
-                if (data?["layouts"] is not JsonObject layouts || data["app-layouts"] is not JsonObject assignments ||
-                    layouts.Any(entry => entry.Value is not JsonObject layout ||
-                        layout["hid"] is not (null or JsonObject) || layout["hid"]?["axes"] is not (null or JsonObject) ||
-                        (layout["hid"]?["axes"] is JsonObject axes && axes.Any(axis => axis.Value is not JsonObject))) ||
-                    assignments.Any(entry => entry.Value is not JsonValue value || !value.TryGetValue<string>(out _)))
-                    throw new ArgumentException("Enter valid layouts and app-layouts objects.");
-                _config.Change(root =>
-                {
-                    root["layouts"] = layouts.DeepClone();
-                    root["app-layouts"] = assignments.DeepClone();
-                });
-                _router.Refresh();
-                dialog.Close();
-                Say("Layouts saved.");
-            }
-            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, dialog.Title); }
-        };
-        dialog.ShowDialog();
+        RequireServer();
+        Open(_phone.CreateEditorAddress());
+        Say("PhoneButtons layout editor opened in the browser.");
     });
 
     private sealed record ActionOption(string Label, MidiAction Action);
