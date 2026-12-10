@@ -87,7 +87,7 @@ internal static class MidiMappings
     public static string FormatChord(string chord)
     {
         var (key, modifiers) = Split(chord);
-        return Join(FormatKey(key), modifiers);
+        return Join(FormatKey(key), modifiers, display: true);
     }
 
     // Displayed letters name physical keys; uppercase D must not imply Shift+D.
@@ -132,13 +132,13 @@ internal static class MidiMappings
         }
     }
 
-    public static string Join(string key, ModifierKeys modifiers)
+    public static string Join(string key, ModifierKeys modifiers, bool display = false)
     {
         var parts = new List<string>();
-        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add("ctrl");
-        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add("alt");
-        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add("shift");
-        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add("win");
+        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add(display ? "Ctrl" : "ctrl");
+        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add(display ? "Alt" : "alt");
+        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add(display ? "Shift" : "shift");
+        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add(display ? "Win" : "win");
         if (key.Length > 0) parts.Add(key);
         return string.Join("+", parts);
     }

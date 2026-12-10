@@ -173,7 +173,7 @@
                 <CheckBox x:Name="MidiShift" Content="Shift"/><CheckBox x:Name="MidiWin" Content="Windows"/>
               </WrapPanel>
               <StackPanel x:Name="MidiSequencePanel" Visibility="Collapsed">
-              <Label Content="Sequence (one key or chord per line, e.g. ctrl+F13)" Target="{Binding ElementName=MidiSequence}" Padding="0"/>
+              <Label Content="Sequence (one key or chord per line, e.g. Ctrl+F13)" Target="{Binding ElementName=MidiSequence}" Padding="0"/>
               <TextBox x:Name="MidiSequence" AcceptsReturn="True" Height="80" VerticalScrollBarVisibility="Auto"/>
               <WrapPanel>
                 <Button Content="Append selected key to sequence" Click="AppendMidiSequenceClick"/>

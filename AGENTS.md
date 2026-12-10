@@ -2556,6 +2556,11 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Capitalized MIDI modifier labels
+
+- `FormatChord` calls `Join(..., display: true)` so every MIDI display uses Ctrl, Alt, Shift and Win, including modifier-only chords. Default Join remains canonical for storage/replay; Split accepts either case. Keep examples in MainWindow.xaml and README consistent.
+- A new modifier-casing regression failed on the old formatter. It and the full native desktop/MIDI/in-memory integration checks passed after the correction; the rendered sequence editor was inspected. Updating only sequence text would have left summaries and activity logs inconsistent, so all use the same formatter.
+
 ### 2026-12-10 - Readable MIDI chords throughout the editor
 
 - `MidiMappings.FormatChord` is the shared display formatter for mapping summaries, loaded/recorded sequence entries and replay activity logs. Keep canonical virtual-key ids internally; `NormalizeChord` converts readable sequence letters/digits before saving, so displaying and re-saving `alt+D` does not accidentally add Shift through VkKeyScanEx's uppercase-character handling. Explicit `shift+D` retains Shift.
