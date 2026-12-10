@@ -17,6 +17,10 @@ The repository build reads and writes `MyHID/PCServer/config.json`. A standalone
 
 Close the legacy server and capture programs before starting PCServer. PCServer listens on TCP 5000 for the phone and TLS-protected TCP 7801 for the PC peer. Allow PCServer through Windows Firewall on the private network if the other device cannot connect. The app runs in the signed-in Windows desktop session. Windows blocks replay into targets running at a higher integrity level.
 
+### Smart App Control
+
+- **For your own development PC:** open **Windows Security → App & browser control → Smart App Control settings → Off**, then retry PCServer. This disables Smart App Control system-wide; read any warning about re-enabling it before proceeding.
+
 ## One PC
 
 1. On **Mouse**, select **This PC** and the mouse mode, then apply the settings.

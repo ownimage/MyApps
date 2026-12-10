@@ -2556,6 +2556,18 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Other-PC launch block is Windows Application Control
+
+- Added the user-requested own-development-PC Smart App Control setting note verbatim to MyHID/PCServer/README.md under Build and run. Documentation-only follow-up: diff checked; no executable changes, tests or rebuild needed.
+- Signing-provider research on 2026-12-10: Azure Artifact Signing public trust supports UK organizations but individual developers only in the US/Canada. Do not recommend the inexpensive Azure tier to a UK individual without checking current eligibility. SignPath Foundation is an option only for qualifying, publicly released OSI-licensed projects; verify eligibility rather than assuming this repository qualifies. Certificate selection/identity validation remains a user decision; no signing certificate or build-signing change has been made.
+- The affected PC reported FileLoadException 0x800711C7: an Application Control policy blocked out/PCServer.dll before managed startup. This incident is not an application-list exception; do not change process scanning to address it. Get-AuthenticodeSignature confirms both current PCServer.exe and PCServer.dll are NotSigned.
+- The supplied event 3077 identifies policy {0283ac0f-fff1-49ae-ada1-8a933130cad6}, Microsoft VerifiedAndReputableDesktop: Smart App Control enforcement. Diagnosis is confirmed. Microsoft documents no per-app allow exception for SAC; remediation is a trusted signed build or an explicit user choice to turn SAC off through Windows Security on their own development machine. Re-enabling behaviour varies with installed Windows updates, so follow the warning shown by that machine. A managed policy needs its appropriate allow rule; Smart App Control compliance requires signing application code with a trusted-provider certificate. Do not assume a locally self-signed certificate is accepted by Smart App Control. The earlier silent-startup investigation below is superseded for this incident; its lifecycle-testing limitation remains relevant.
+
+### 2026-12-10 - Diagnosing silent PCServer startup on another PC
+
+- Capture the affected machine's output by running `dotnet .\PCServer.dll` from the copied package directory, and confirm the entire lightweight out folder was deployed. The runtimeconfig requests .NET, Windows Desktop and ASP.NET Core 8; do not assume a picker bug from a silent EXE launch alone.
+- App.xaml.cs has no global startup exception logger. MainWindow.Start catches managed initialization errors into Status, but LoadSettings synchronously enumerates applications/icons before Start reaches its first await. A blocked scan is therefore possible; an ordinary caught scan exception should leave the window with an error. The existing CheckDesktop constructor/render tests do not execute the full Loaded/Start lifecycle, so they cannot establish successful startup on the other PC. Obtain the actual error or hang evidence before choosing a fix.
+
 ### 2026-12-10 - Compact native MIDI control rows
 
 - MainWindow.xaml places MidiStatus beside the capture buttons and LearnStatus beside Add/Remove mapping. Both use an Auto button column plus a stretching single-line status column, ellipsis and full-text tooltips. RefreshStatus joins capture status and the last MIDI event with a separator instead of a newline; do not restore the forced extra row.
