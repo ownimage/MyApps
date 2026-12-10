@@ -2556,6 +2556,12 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Searchable MIDI application picker
+
+- `RunningApplications.List` records executable names and visible main-window presence, preferring a windowed process when descriptions collide. `Filter` searches a cached list by partial app/executable name, case-insensitively; background processes are excluded by default, while saved profiles and the current selection remain available. `capture.midiShowBackground` persists the nearby toggle. Do not enumerate processes or extract icons on each keystroke.
+- `ComboBoxExtras.PopupHeader` lets Theme.xaml add a search header without replacing native ComboBox selection/keyboard handling. Only MidiApplication supplies the header. Search lives inside the dropdown, with Clear, Enter-to-select, and empty-results feedback. `_refreshingApplications` prevents filtering's temporary null selection from changing the edited map; opening the picker also ends keyboard recording so search typing cannot become a mapped chord.
+- The desktop regression first failed for the missing search field. Full PCServer desktop/MIDI/in-memory integration and the native-checkbox guard passed after implementation. The lightweight out package was rebuilt successfully after normally closing its running instance. Tests cover window/saved/background filters, executable matches, stable editing during search, Clear, Enter and preference saving. Popup and editor renderings were inspected. A synthetic KeyEventArgs requires a non-null PresentationSource: the test now uses an invisible disposable HwndSource, rather than a null source that throws. Browser screenshot specs do not render this native WPF UI; use --desktop-images for work/pcserver-midi-{editor,application-search}.png.
+
 ### 2026-12-10 - Capitalized MIDI modifier labels
 
 - `FormatChord` calls `Join(..., display: true)` so every MIDI display uses Ctrl, Alt, Shift and Win, including modifier-only chords. Default Join remains canonical for storage/replay; Split accepts either case. Keep examples in MainWindow.xaml and README consistent.

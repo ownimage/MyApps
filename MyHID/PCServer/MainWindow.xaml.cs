@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private string? _selectedMapping;
     private bool _recordKey, _refreshingMappings, _refreshingApplications;
     private string _mappingApplication = "";
+    private IReadOnlyList<MidiApplicationOption> _applicationChoices = [];
     private MouseMode _activeMouseMode;
     private long _nextDevices, _nextReconnect;
     private string _lastMidi = "";
@@ -60,7 +61,14 @@ public partial class MainWindow : Window
             new ActionOption("Toggle", MidiAction.Toggle),
             new ActionOption("Sequence", MidiAction.Sequence)
         };
-        MidiApplication.DropDownOpened += (_, _) => RefreshMidiApplications();
+        MidiApplication.DropDownOpened += (_, _) =>
+        {
+            _recordKey = false;
+            ApplicationSearchBox.Clear();
+            RefreshMidiApplications();
+            _ = Dispatcher.BeginInvoke(() => { if (MidiApplication.IsDropDownOpen) ApplicationSearchBox.Focus(); });
+        };
+        MidiApplication.DropDownClosed += (_, _) => ApplicationSearchBox.Clear();
         MidiKeys.DropDownOpened += (_, _) => _recordKey = false;
         MidiActions.DropDownOpened += (_, _) => _recordKey = false;
         SourceInitialized += (_, _) => WindowsTheme.Apply(this);
@@ -127,6 +135,7 @@ public partial class MainWindow : Window
             var oldRemote = Configuration.Bool(capture?["remote"]);
             MouseDestination.SelectedIndex = Configuration.Bool(capture?["mouseRemote"], oldRemote) ? 1 : 0;
             MidiDestination.SelectedIndex = Configuration.Bool(capture?["midiRemote"], oldRemote) ? 1 : 0;
+            ShowBackgroundMidiApplications.IsChecked = Configuration.Bool(capture?["midiShowBackground"]);
             MouseModeBox.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["mode"], 0), 0, 3);
             RefreshMouseDevices(Configuration.Text(capture?["filter"]), Configuration.Bool(capture?["exactMouseFilter"]));
             Rotate.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["rotate"], 4), 1, 5) - 1;
@@ -510,14 +519,58 @@ public partial class MainWindow : Window
     {
         if (_config is null) return;
         var saved = _config.Read(root => (root["midiApplications"] as JsonObject)?.Select(p => p.Key).ToArray() ?? []);
+        _applicationChoices = RunningApplications.List(saved.Append(_mappingApplication).Where(n => n.Length > 0));
+        FilterMidiApplications();
+    }
+
+    private void FilterMidiApplications()
+    {
+        if (_applicationChoices.Count == 0 || ApplicationSearchBox is null) return;
+        var choices = RunningApplications.Filter(_applicationChoices, ApplicationSearchBox.Text,
+            ShowBackgroundMidiApplications.IsChecked == true, _mappingApplication);
         _refreshingApplications = true;
         try
         {
-            MidiApplication.ItemsSource = RunningApplications.List(saved.Append(_mappingApplication).Where(n => n.Length > 0));
+            MidiApplication.ItemsSource = choices;
             MidiApplication.SelectedValue = _mappingApplication;
+            ApplicationSearchEmpty.Visibility = choices.All(app => app.Name.Length == 0) && ApplicationSearchBox.Text.Trim().Length > 0
+                ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { _refreshingApplications = false; }
     }
+
+    private void MidiAppSearchChanged(object sender, TextChangedEventArgs args) => FilterMidiApplications();
+
+    private void ClearMidiAppSearchClick(object sender, RoutedEventArgs args)
+    {
+        ApplicationSearchBox.Clear();
+        ApplicationSearchBox.Focus();
+    }
+
+    private void MidiAppSearchKeyDown(object sender, KeyEventArgs args)
+    {
+        if (args.Key is not (Key.Down or Key.Enter or Key.Escape)) return;
+        args.Handled = true;
+        if (args.Key != Key.Escape)
+        {
+            var first = MidiApplication.Items.OfType<MidiApplicationOption>().FirstOrDefault(app => app.Name.Length > 0);
+            if (first is not null) MidiApplication.SelectedItem = first;
+            if (args.Key == Key.Down && first is not null)
+            {
+                (MidiApplication.ItemContainerGenerator.ContainerFromItem(first) as ComboBoxItem)?.Focus();
+                return;
+            }
+        }
+        ApplicationSearchBox.Clear();
+        MidiApplication.IsDropDownOpen = false;
+        MidiApplication.Focus();
+    }
+
+    private void ShowBackgroundMidiAppsClick(object sender, RoutedEventArgs args) => Guard(() =>
+    {
+        _config.Change(root => Configuration.Object(root, "capture")["midiShowBackground"] = ShowBackgroundMidiApplications.IsChecked == true);
+        FilterMidiApplications();
+    });
 
     private void MidiApplicationChanged(object sender, SelectionChangedEventArgs args)
     {

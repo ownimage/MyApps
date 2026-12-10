@@ -21,6 +21,8 @@ bool useTcp = args.Contains("--tcp");
 var memory = new MemoryTransport();
 try
 {
+    CheckApplicationFilters();
+    if (args.Contains("--applications-only")) return;
     if (args.Contains("--midi-only")) { await CheckMidiEnhancements(); return; }
     CheckDesktop(args.Contains("--desktop-images"));
     if (args.Contains("--desktop-only")) return;
@@ -300,6 +302,27 @@ try
         Console.WriteLine("PASS: " + message);
     }
 
+    static void CheckApplicationFilters()
+    {
+        MidiApplicationOption[] apps = [new("", "All applications", null),
+            new("Visible app", "Visible app", null, "visible.exe"),
+            new("Background app", "Background app", null, "worker.exe", HasWindow: false),
+            new("Saved app", "Saved app (not running)", null, HasWindow: false, Saved: true),
+            new("Document editor", "Document editor", null, "WINWORD.EXE")];
+        var visible = RunningApplications.Filter(apps, "", false, "");
+        Require(visible.Select(app => app.Name).SequenceEqual(new[] { "", "Visible app", "Saved app", "Document editor" }),
+            "application filter defaults to open windows plus saved mappings");
+        Require(RunningApplications.Filter(apps, " ViSiBlE ", false, "").Last().Name == "Visible app" &&
+            RunningApplications.Filter(apps, "word.exe", false, "").Last().Name == "Document editor",
+            "application search matches partial names and executable names without case sensitivity");
+        Require(RunningApplications.Filter(apps, "worker", false, "").Count == 1 &&
+            RunningApplications.Filter(apps, "worker", true, "").Last().Name == "Background app",
+            "background toggle includes matching background processes");
+        Require(RunningApplications.Filter(apps, "saved", false, "").Last().Name == "Saved app" &&
+            RunningApplications.Filter(apps, "no match", true, "").Single().Name == "",
+            "saved apps remain searchable while All applications is always available");
+    }
+
     static async Task CheckMidiEnhancements()
     {
         string path = Path.Combine(Path.GetTempPath(), "PCServer-midi-" + Guid.NewGuid().ToString("N"));
@@ -516,6 +539,11 @@ try
                     "expanded MIDI mapping list scrolls to the final mapping");
                 Require(window.FindName("MidiApplication") is ComboBox applicationPicker && applicationPicker.ItemTemplate is not null,
                     "MIDI application dropdown has an icon template");
+                var picker = (ComboBox)window.FindName("MidiApplication");
+                Require(window.FindName("ApplicationSearchBox") is TextBox,
+                    "application dropdown includes a search field");
+                Require(window.FindName("ShowBackgroundMidiApplications") is CheckBox { IsChecked: false },
+                    "application dropdown hides background applications by default");
                 string uiPath = Path.Combine(Path.GetTempPath(), "PCServer-midi-ui-" + Guid.NewGuid().ToString("N"));
                 try
                 {
@@ -603,6 +631,62 @@ try
                     router.Receive("local", new("midi", 0x90, 60, 100));
                     ((Button)window.FindName("StopMidiButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Require(held.Count >= 2 && !held.Last(), "Stop MIDI releases toggle even without an open MIDI device");
+                    var choices = new[] { new MidiApplicationOption("", "All applications", null),
+                        new MidiApplicationOption("Test app", "Test app", icon),
+                        new MidiApplicationOption("Document editor", "Document editor", icon, "WINWORD.EXE"),
+                        new MidiApplicationOption("Worker", "Worker", null, "worker.exe", HasWindow: false),
+                        new MidiApplicationOption("Saved closed", "Saved closed (not running)", null, HasWindow: false, Saved: true) };
+                    SetField("_applicationChoices", choices);
+                    var search = (TextBox)window.FindName("ApplicationSearchBox");
+                    var background = (CheckBox)window.FindName("ShowBackgroundMidiApplications");
+                    string selectedMapping = list.Items[0].ToString()!;
+                    search.Text = "word.exe";
+                    Require(applications.Items.OfType<MidiApplicationOption>().Select(app => app.Name)
+                        .SequenceEqual(new[] { "", "Document editor" }) && list.Items[0].ToString() == selectedMapping,
+                        "typing in popup filters applications without changing the mapping being edited");
+                    var popup = (System.Windows.Controls.Primitives.Popup)applications.Template.FindName("PART_Popup", applications);
+                    var popupContent = (FrameworkElement)popup.Child;
+                    popupContent.Measure(new Size(750, 360));
+                    popupContent.Arrange(new Rect(new Point(), popupContent.DesiredSize));
+                    popupContent.UpdateLayout();
+                    Require(VisualChildren(popupContent).Contains(search) && search.ActualHeight > 20 &&
+                        VisualChildren(popupContent).OfType<ComboBoxItem>().Any(item => item.Content is MidiApplicationOption { Name: "Document editor" }),
+                        "application popup renders its search box and filtered result together");
+                    if (captureImages)
+                    {
+                        var popupImage = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(popupContent.ActualWidth),
+                            (int)Math.Ceiling(popupContent.ActualHeight), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        popupImage.Render(popupContent);
+                        var popupEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        popupEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(popupImage));
+                        using var popupFile = File.Create("work/pcserver-midi-application-search.png");
+                        popupEncoder.Save(popupFile);
+                    }
+                    using var keySource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("MIDI search test")
+                        { WindowStyle = 0, Width = 0, Height = 0 });
+                    search.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Require((string?)applications.SelectedValue == "Document editor" && search.Text.Length == 0,
+                        "Enter chooses a filtered application and clears the search");
+                    applications.SelectedValue = "Test app";
+                    search.Text = "not found";
+                    Require(((TextBlock)window.FindName("ApplicationSearchEmpty")).Visibility == Visibility.Visible,
+                        "application search shows an empty-results message");
+                    ((Button)window.FindName("ClearApplicationSearch")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(search.Text.Length == 0 && (string?)applications.SelectedValue == "Test app" &&
+                        applications.Items.OfType<MidiApplicationOption>().Any(app => app.Name == "Saved closed") &&
+                        !applications.Items.OfType<MidiApplicationOption>().Any(app => app.Name == "Worker"),
+                        "Clear restores selected application and saved apps while hiding background processes");
+                    search.Text = "worker";
+                    background.IsChecked = true;
+                    background.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(applications.Items.OfType<MidiApplicationOption>().Last().Name == "Worker" &&
+                        config.Read(root => Configuration.Bool(root["capture"]?["midiShowBackground"])),
+                        "background toggle updates results and saves the preference");
+                    applications.SelectedIndex = 1;
+                    search.Clear();
+                    Require((string?)applications.SelectedValue == "Worker" &&
+                        ((TextBlock)window.FindName("LearnStatus")).Text.Contains("override"),
+                        "choosing a filtered application opens its mappings");
                     SetField("_ready", false);
                 }
                 finally { Directory.Delete(uiPath, true); }
