@@ -35,7 +35,9 @@ public partial class MainWindow : Window
     private readonly MidiLearn _learn = new();
     private Dictionary<string, MidiBinding> _mappings = new(StringComparer.OrdinalIgnoreCase);
     private string? _selectedMapping;
-    private bool _recordKey, _refreshingMappings;
+    private bool _recordKey, _refreshingMappings, _refreshingApplications;
+    private string _mappingApplication = "";
+    private IReadOnlyList<MidiApplicationOption> _applicationChoices = [];
     private MouseMode _activeMouseMode;
     private long _nextDevices, _nextReconnect;
     private string _lastMidi = "";
@@ -55,8 +57,18 @@ public partial class MainWindow : Window
             new ActionOption("Press", MidiAction.Press),
             new ActionOption("Key down", MidiAction.Down),
             new ActionOption("Key up", MidiAction.Up),
-            new ActionOption("Follow MIDI note", MidiAction.Follow)
+            new ActionOption("Follow MIDI note", MidiAction.Follow),
+            new ActionOption("Toggle", MidiAction.Toggle),
+            new ActionOption("Sequence", MidiAction.Sequence)
         };
+        MidiApplication.DropDownOpened += (_, _) =>
+        {
+            _recordKey = false;
+            ApplicationSearchBox.Clear();
+            RefreshMidiApplications();
+            _ = Dispatcher.BeginInvoke(() => { if (MidiApplication.IsDropDownOpen) ApplicationSearchBox.Focus(); });
+        };
+        MidiApplication.DropDownClosed += (_, _) => ApplicationSearchBox.Clear();
         MidiKeys.DropDownOpened += (_, _) => _recordKey = false;
         MidiActions.DropDownOpened += (_, _) => _recordKey = false;
         SourceInitialized += (_, _) => WindowsTheme.Apply(this);
@@ -123,6 +135,7 @@ public partial class MainWindow : Window
             var oldRemote = Configuration.Bool(capture?["remote"]);
             MouseDestination.SelectedIndex = Configuration.Bool(capture?["mouseRemote"], oldRemote) ? 1 : 0;
             MidiDestination.SelectedIndex = Configuration.Bool(capture?["midiRemote"], oldRemote) ? 1 : 0;
+            ShowBackgroundMidiApplications.IsChecked = Configuration.Bool(capture?["midiShowBackground"]);
             MouseModeBox.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["mode"], 0), 0, 3);
             RefreshMouseDevices(Configuration.Text(capture?["filter"]), Configuration.Bool(capture?["exactMouseFilter"]));
             Rotate.SelectedIndex = (int)Math.Clamp(Configuration.Number(capture?["rotate"], 4), 1, 5) - 1;
@@ -139,7 +152,8 @@ public partial class MainWindow : Window
         });
         _output.Enable(EnableReplay.IsChecked == true);
         _output.Debug = DebugKeys.IsChecked == true;
-        _router.ApplyMidiMap(_mappings);
+        _router.Refresh();
+        RefreshMidiApplications();
         RefreshMappingList(null);
     }
 
@@ -184,7 +198,7 @@ public partial class MainWindow : Window
         }
         Overview.Text = $"LAN {LanIp()}   ·   PC port {PeerLink.Port}   ·   Phone port {PhoneServer.Port}   ·   {_router.Current.Name}";
         MouseStatus.Text = $"Mouse reports: {_mouse?.Reports ?? 0:N0}\n{_mouse?.LastDevice}\n{_mouse?.LastReport}";
-        MidiStatus.Text = $"{_midi.Status}\n{_lastMidi}";
+        MidiStatus.Text = _lastMidi.Length == 0 ? _midi.Status : $"{_midi.Status}  |  {_lastMidi}";
         PairingStatus.Text = $"PC: {_peer.Status}";
         PhoneStatus.Text = $"Phone: {(_phone.Connected ? "Connected" : _phone.Paired ? "Paired" : "Unpaired")}";
         TunnelButton.Content = _tunnel.Running ? "Stop Cloudflare tunnel" : "Start Cloudflare tunnel";
@@ -368,6 +382,7 @@ public partial class MainWindow : Window
         CancelMidiLearning();
         _midi?.Configure("");
         CaptureTick();
+        Publish(new("resetMidi"));
         MidiDevice.SelectedIndex = 0;
     }
 
@@ -498,6 +513,77 @@ public partial class MainWindow : Window
         Say("PhoneButtons layout editor opened in the browser.");
     });
 
+    private void RefreshMidiAppsClick(object sender, RoutedEventArgs args) => Guard(RefreshMidiApplications);
+
+    private void RefreshMidiApplications()
+    {
+        if (_config is null) return;
+        var saved = _config.Read(root => (root["midiApplications"] as JsonObject)?.Select(p => p.Key).ToArray() ?? []);
+        _applicationChoices = RunningApplications.List(saved.Append(_mappingApplication).Where(n => n.Length > 0));
+        FilterMidiApplications();
+    }
+
+    private void FilterMidiApplications()
+    {
+        if (_applicationChoices.Count == 0 || ApplicationSearchBox is null) return;
+        var choices = RunningApplications.Filter(_applicationChoices, ApplicationSearchBox.Text,
+            ShowBackgroundMidiApplications.IsChecked == true, _mappingApplication);
+        _refreshingApplications = true;
+        try
+        {
+            MidiApplication.ItemsSource = choices;
+            MidiApplication.SelectedValue = _mappingApplication;
+            ApplicationSearchEmpty.Visibility = choices.All(app => app.Name.Length == 0) && ApplicationSearchBox.Text.Trim().Length > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { _refreshingApplications = false; }
+    }
+
+    private void MidiAppSearchChanged(object sender, TextChangedEventArgs args) => FilterMidiApplications();
+
+    private void ClearMidiAppSearchClick(object sender, RoutedEventArgs args)
+    {
+        ApplicationSearchBox.Clear();
+        ApplicationSearchBox.Focus();
+    }
+
+    private void MidiAppSearchKeyDown(object sender, KeyEventArgs args)
+    {
+        if (args.Key is not (Key.Down or Key.Enter or Key.Escape)) return;
+        args.Handled = true;
+        if (args.Key != Key.Escape)
+        {
+            var first = MidiApplication.Items.OfType<MidiApplicationOption>().FirstOrDefault(app => app.Name.Length > 0);
+            if (first is not null) MidiApplication.SelectedItem = first;
+            if (args.Key == Key.Down && first is not null)
+            {
+                (MidiApplication.ItemContainerGenerator.ContainerFromItem(first) as ComboBoxItem)?.Focus();
+                return;
+            }
+        }
+        ApplicationSearchBox.Clear();
+        MidiApplication.IsDropDownOpen = false;
+        MidiApplication.Focus();
+    }
+
+    private void ShowBackgroundMidiAppsClick(object sender, RoutedEventArgs args) => Guard(() =>
+    {
+        _config.Change(root => Configuration.Object(root, "capture")["midiShowBackground"] = ShowBackgroundMidiApplications.IsChecked == true);
+        FilterMidiApplications();
+    });
+
+    private void MidiApplicationChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_ready || _refreshingApplications || MidiApplication.SelectedItem is not MidiApplicationOption option) return;
+        string name = option.Name;
+        CancelMidiLearning();
+        _mappingApplication = name;
+        _mappings = _config.Read(root => MidiMappings.Read(name.Length == 0 ? root["midiMappings"] : root["midiApplications"]?[name]));
+        RefreshMappingList(null);
+        LearnStatus.Text = name.Length == 0 ? "Default mappings for all applications." :
+            "Edit a default to override it for this application. Remove an override to restore the default.";
+    }
+
     private sealed record ActionOption(string Label, MidiAction Action);
     private sealed record MappingRow(string Selector, string Label);
 
@@ -507,7 +593,6 @@ public partial class MainWindow : Window
         if (MidiDevice.SelectedItem is string { Length: > 0 } device && _midi.Selected != device)
             ApplyMidiInput();
         CaptureTick();
-        _router.ApplyMidiMap(_mappings);
         Publish(new("resetMidi"));
         _learn.Begin();
         _selectedMapping = null;
@@ -541,7 +626,8 @@ public partial class MainWindow : Window
         SetMidiKey(MidiMappings.KeyId(key));
         SetMidiModifiers(Keyboard.Modifiers);
         _recordKey = false;
-        Guard(SaveMidiMapping);
+        if (MidiActions.SelectedValue is MidiAction.Sequence) AppendMidiSequenceClick(this, new RoutedEventArgs());
+        else Guard(SaveMidiMapping);
     }
 
     private void LoadMappingEditor(MidiBinding? binding)
@@ -551,6 +637,8 @@ public partial class MainWindow : Window
         if (binding is null) MidiKeys.SelectedIndex = -1;
         SetMidiModifiers(modifiers);
         MidiActions.SelectedValue = binding?.Action ?? MidiAction.Press;
+        MidiSequence.Text = string.Join(Environment.NewLine, (binding?.Keys ?? []).Select(MidiMappings.FormatChord));
+        MidiSequenceDelay.Text = (binding?.DelayMs ?? 100).ToString();
         MappingEditor.Visibility = Visibility.Visible;
     }
 
@@ -573,20 +661,53 @@ public partial class MainWindow : Window
 
     private void SaveMidiMappingClick(object sender, RoutedEventArgs args) => Guard(SaveMidiMapping);
 
-    private void SaveMidiMapping()
+    private string SelectedMidiChord()
     {
-        if (_selectedMapping is not { } selector || MidiKeys.SelectedValue is not string key ||
-            MidiActions.SelectedValue is not MidiAction action) throw new InvalidOperationException("Choose the key and action first.");
+        if (MidiKeys.SelectedValue is not string key) return "";
         var modifiers = ModifierKeys.None;
         if (MidiCtrl.IsChecked == true) modifiers |= ModifierKeys.Control;
         if (MidiAlt.IsChecked == true) modifiers |= ModifierKeys.Alt;
         if (MidiShift.IsChecked == true) modifiers |= ModifierKeys.Shift;
         if (MidiWin.IsChecked == true) modifiers |= ModifierKeys.Windows;
-        string chord = MidiMappings.Join(key, modifiers);
+        return MidiMappings.Join(key, modifiers);
+    }
+
+    private void MidiActionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (MidiSequencePanel is not null)
+            MidiSequencePanel.Visibility = MidiActions.SelectedItem is ActionOption { Action: MidiAction.Sequence } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AppendMidiSequenceClick(object sender, RoutedEventArgs args) => Guard(() =>
+    {
+        string chord = SelectedMidiChord();
+        if (chord.Length == 0) throw new InvalidOperationException("Choose a key or chord first.");
+        MidiSequence.Text = MidiSequence.Text.TrimEnd() + (MidiSequence.Text.Trim().Length > 0 ? Environment.NewLine : "") + MidiMappings.FormatChord(chord);
+        MidiActions.SelectedValue = MidiAction.Sequence;
+        LearnStatus.Text = "Key added to sequence. Select Save mapping when finished.";
+    });
+
+    private void SaveMidiMapping()
+    {
+        if (_selectedMapping is not { } selector || MidiActions.SelectedValue is not MidiAction action)
+            throw new InvalidOperationException("Choose the key and action first.");
+        string chord = SelectedMidiChord();
+        string[]? keys = null;
+        int delay = 100;
+        if (action == MidiAction.Sequence)
+        {
+            keys = MidiSequence.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(MidiMappings.NormalizeChord).ToArray();
+            if (keys.Length is 0 or > 128 || keys.Any(k => InputOutput.BindingIdentity(k).Length == 0))
+                throw new InvalidOperationException("Enter 1-128 valid keys or chords, one per line.");
+            if (!int.TryParse(MidiSequenceDelay.Text, out delay) || delay is < 0 or > 10000)
+                throw new InvalidOperationException("Enter a sequence delay from 0 to 10000 ms.");
+            chord = keys[0];
+        }
         if (chord.Length == 0) throw new InvalidOperationException("Choose a key or at least one modifier.");
         var bindings = new Dictionary<string, MidiBinding>(_mappings, StringComparer.OrdinalIgnoreCase)
         {
-            [selector] = new(chord, action)
+            [selector] = new(chord, action, keys, delay)
         };
         StoreMidiMappings(bindings);
         CancelMidiLearning();
@@ -596,24 +717,30 @@ public partial class MainWindow : Window
 
     private void StoreMidiMappings(Dictionary<string, MidiBinding> mappings)
     {
-        _config.Change(root => root["midiMappings"] = MidiMappings.Write(mappings));
+        _config.Change(root =>
+        {
+            if (_mappingApplication.Length == 0) root["midiMappings"] = MidiMappings.Write(mappings);
+            else Configuration.Object(root, "midiApplications")[_mappingApplication] = MidiMappings.Write(mappings);
+        });
         _mappings = mappings;
-        _router.ApplyMidiMap(_mappings);
+        _router.Refresh();
     }
 
     private void RefreshMappingList(string? selection)
     {
         _refreshingMappings = true;
-        var rows = _mappings.OrderBy(mapping => mapping.Key).Select(mapping =>
+        var effective = _mappingApplication.Length == 0 ? _mappings : _config.Read(root => MidiMappings.ForApplication(root, _mappingApplication));
+        var rows = effective.OrderBy(mapping => mapping.Key).Select(mapping =>
         {
-            var (key, modifiers) = MidiMappings.Split(mapping.Value.Key);
-            string chord = MidiMappings.Join(MidiMappings.FormatKey(key), modifiers);
+            string chord = MidiMappings.FormatChord(mapping.Value.Key);
             string action = mapping.Value.Action switch
             {
                 MidiAction.Down => "Key down", MidiAction.Up => "Key up",
-                MidiAction.Follow => "Follow MIDI note", _ => "Press"
+                MidiAction.Follow => "Follow MIDI note", MidiAction.Toggle => "Toggle",
+                MidiAction.Sequence => $"Sequence ({mapping.Value.Keys?.Length ?? 1} steps, {mapping.Value.DelayMs} ms)", _ => "Press"
             };
-            return new MappingRow(mapping.Key, $"{mapping.Key}  →  {chord}  ·  {action}");
+            string inherited = _mappingApplication.Length > 0 && !_mappings.ContainsKey(mapping.Key) ? " (default)" : "";
+            return new MappingRow(mapping.Key, $"{mapping.Key}  →  {chord}  ·  {action}{inherited}");
         }).ToArray();
         MidiList.ItemsSource = rows;
         MidiList.SelectedItem = rows.FirstOrDefault(row => row.Selector == selection);
@@ -625,7 +752,7 @@ public partial class MainWindow : Window
     {
         if (_refreshingMappings || MidiList is null || MappingEditor is null) return;
         var row = MidiList.SelectedItem as MappingRow;
-        RemoveMappingButton.IsEnabled = row is not null;
+        RemoveMappingButton.IsEnabled = row is not null && _mappings.ContainsKey(row.Selector);
         if (row is null)
         {
             MappingEditor.Visibility = Visibility.Collapsed;
@@ -634,7 +761,8 @@ public partial class MainWindow : Window
         }
         CancelMidiLearning();
         _selectedMapping = row.Selector;
-        LoadMappingEditor(_mappings[row.Selector]);
+        LoadMappingEditor(_mappingApplication.Length == 0 ? _mappings[row.Selector] :
+            _config.Read(root => MidiMappings.ForApplication(root, _mappingApplication)[row.Selector]));
     }
 
     private void RemoveMidiMappingClick(object sender, RoutedEventArgs args) => Guard(() =>

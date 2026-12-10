@@ -23,10 +23,19 @@ internal sealed class InputRouter(Configuration config, InputOutput output, Midi
     public void Refresh()
     {
         var foreground = GetApplication();
+        RefreshApplication(foreground.Name, foreground.Exe);
+    }
+
+    internal void RefreshApplication(string name, string? exe = null)
+    {
+        var foreground = (Name: name, Exe: exe);
         lock (_sync)
         {
             config.Read(root =>
             {
+                var mappings = MidiMappings.ForApplication(root, foreground.Name);
+                if (_app != foreground.Name || !JsonNode.DeepEquals(MidiMappings.Write(mappings), MidiMappings.Write(_midiBindings)))
+                    ApplyMidiMap(mappings);
                 var layout = Configuration.Layout(root, foreground.Name);
                 var profile = layout?["hid"] as JsonObject ?? layout?["mouser"] as JsonObject;
                 bool enabled = Configuration.Bool(root["hid"]?["enabled"], true) && Configuration.Bool(profile?["enabled"]);
@@ -108,6 +117,12 @@ internal sealed class InputRouter(Configuration config, InputOutput output, Midi
             !_midiBindings.TryGetValue($"{kind} * {number}", out binding)) return;
         switch (binding.Action)
         {
+            case MidiAction.Toggle:
+                output.Act(owner, "toggle:" + id, binding.Key, "toggle");
+                break;
+            case MidiAction.Sequence:
+                output.Sequence(owner, binding.Keys ?? [binding.Key], binding.DelayMs);
+                break;
             case MidiAction.Down:
             case MidiAction.Up:
                 string chord = InputOutput.BindingIdentity(binding.Key);

@@ -2556,6 +2556,48 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Other-PC launch block is Windows Application Control
+
+- Added the user-requested own-development-PC Smart App Control setting note verbatim to MyHID/PCServer/README.md under Build and run. Documentation-only follow-up: diff checked; no executable changes, tests or rebuild needed.
+- Signing-provider research on 2026-12-10: Azure Artifact Signing public trust supports UK organizations but individual developers only in the US/Canada. Do not recommend the inexpensive Azure tier to a UK individual without checking current eligibility. SignPath Foundation is an option only for qualifying, publicly released OSI-licensed projects; verify eligibility rather than assuming this repository qualifies. Certificate selection/identity validation remains a user decision; no signing certificate or build-signing change has been made.
+- The affected PC reported FileLoadException 0x800711C7: an Application Control policy blocked out/PCServer.dll before managed startup. This incident is not an application-list exception; do not change process scanning to address it. Get-AuthenticodeSignature confirms both current PCServer.exe and PCServer.dll are NotSigned.
+- The supplied event 3077 identifies policy {0283ac0f-fff1-49ae-ada1-8a933130cad6}, Microsoft VerifiedAndReputableDesktop: Smart App Control enforcement. Diagnosis is confirmed. Microsoft documents no per-app allow exception for SAC; remediation is a trusted signed build or an explicit user choice to turn SAC off through Windows Security on their own development machine. Re-enabling behaviour varies with installed Windows updates, so follow the warning shown by that machine. A managed policy needs its appropriate allow rule; Smart App Control compliance requires signing application code with a trusted-provider certificate. Do not assume a locally self-signed certificate is accepted by Smart App Control. The earlier silent-startup investigation below is superseded for this incident; its lifecycle-testing limitation remains relevant.
+
+### 2026-12-10 - Diagnosing silent PCServer startup on another PC
+
+- Capture the affected machine's output by running `dotnet .\PCServer.dll` from the copied package directory, and confirm the entire lightweight out folder was deployed. The runtimeconfig requests .NET, Windows Desktop and ASP.NET Core 8; do not assume a picker bug from a silent EXE launch alone.
+- App.xaml.cs has no global startup exception logger. MainWindow.Start catches managed initialization errors into Status, but LoadSettings synchronously enumerates applications/icons before Start reaches its first await. A blocked scan is therefore possible; an ordinary caught scan exception should leave the window with an error. The existing CheckDesktop constructor/render tests do not execute the full Loaded/Start lifecycle, so they cannot establish successful startup on the other PC. Obtain the actual error or hang evidence before choosing a fix.
+
+### 2026-12-10 - Compact native MIDI control rows
+
+- MainWindow.xaml places MidiStatus beside the capture buttons and LearnStatus beside Add/Remove mapping. Both use an Auto button column plus a stretching single-line status column, ellipsis and full-text tooltips. RefreshStatus joins capture status and the last MIDI event with a separator instead of a newline; do not restore the forced extra row.
+- The Application grid has a shared label row: Application above the picker and ALL above the checkbox to the right of Refresh apps. Keep the checkbox's descriptive AutomationProperties.Name and ToolTip even though its visible content is empty; it still controls capture.midiShowBackground.
+- Rendered geometry tests reproduced the old Off and Mapping saved rows before each change, then passed for both inline statuses and the ALL alignment. Full PCServer desktop/MIDI/in-memory integration and the native-checkbox guard passed; the desktop editor image was inspected. Use the native --desktop-images path for these WPF changes, not pmd-screenshots. Trimming with tooltips preserves details while preventing long status messages from consuming vertical editor space.
+
+### 2026-12-10 - Searchable MIDI application picker
+
+- `RunningApplications.List` records executable names and visible main-window presence, preferring a windowed process when descriptions collide. `Filter` searches a cached list by partial app/executable name, case-insensitively; background processes are excluded by default, while saved profiles and the current selection remain available. `capture.midiShowBackground` persists the nearby toggle. Do not enumerate processes or extract icons on each keystroke.
+- `ComboBoxExtras.PopupHeader` lets Theme.xaml add a search header without replacing native ComboBox selection/keyboard handling. Only MidiApplication supplies the header. Search lives inside the dropdown, with Clear, Enter-to-select, and empty-results feedback. `_refreshingApplications` prevents filtering's temporary null selection from changing the edited map; opening the picker also ends keyboard recording so search typing cannot become a mapped chord.
+- The desktop regression first failed for the missing search field. Full PCServer desktop/MIDI/in-memory integration and the native-checkbox guard passed after implementation. The lightweight out package was rebuilt successfully after normally closing its running instance. Tests cover window/saved/background filters, executable matches, stable editing during search, Clear, Enter and preference saving. Popup and editor renderings were inspected. A synthetic KeyEventArgs requires a non-null PresentationSource: the test now uses an invisible disposable HwndSource, rather than a null source that throws. Browser screenshot specs do not render this native WPF UI; use --desktop-images for work/pcserver-midi-{editor,application-search}.png.
+
+### 2026-12-10 - Capitalized MIDI modifier labels
+
+- `FormatChord` calls `Join(..., display: true)` so every MIDI display uses Ctrl, Alt, Shift and Win, including modifier-only chords. Default Join remains canonical for storage/replay; Split accepts either case. Keep examples in MainWindow.xaml and README consistent.
+- A new modifier-casing regression failed on the old formatter. It and the full native desktop/MIDI/in-memory integration checks passed after the correction; the rendered sequence editor was inspected. Updating only sequence text would have left summaries and activity logs inconsistent, so all use the same formatter.
+
+### 2026-12-10 - Readable MIDI chords throughout the editor
+
+- `MidiMappings.FormatChord` is the shared display formatter for mapping summaries, loaded/recorded sequence entries and replay activity logs. Keep canonical virtual-key ids internally; `NormalizeChord` converts readable sequence letters/digits before saving, so displaying and re-saving `alt+D` does not accidentally add Shift through VkKeyScanEx's uppercase-character handling. Explicit `shift+D` retains Shift.
+- Tests first reproduced raw vk codes in sequence text and activity logs, then passed for loaded/added chords, letter/digit/function-key display and save/reload key identity. Full PCServer native desktop/MIDI and in-memory integration checks passed; the updated rendered editor image was inspected. No browser assets changed. The lightweight out rebuild passed after normally closing its running PCServer instance. Sandbox Get-Process can omit desktop processes: if out is locked despite an empty process result, use an escalated read-only CIM query to identify the exact executable, then verify its path before CloseMainWindow; do not stop unrelated dotnet processes.
+
+### 2026-12-10 - PCServer MIDI application profiles, toggles and sequences
+
+- Defaults remain in `midiMappings`; `midiApplications[application name]` contains per-control overrides. `MidiMappings.ForApplication` merges them, using the same `InputRouter.Describe` identity as PhoneButtons. Selecting an app edits it; replay follows the receiving PC's foreground app. Removing an override restores its default. `RunningApplications` extracts WPF icons and always destroys native icon handles.
+- `MidiAction.Toggle` uses a separate hold id so note-off does not release it. `Sequence` stores `keys` and `delayMs` (default 100, 0-10000 ms), and InputOutput queues complete sequences per MIDI source. Reset, disconnect, app/map changes and replay pause release holds and cancel pending steps. StopMidi explicitly resets even if no hardware handle was open (important for Simulate MIDI).
+- Native WPF verification lives in `MyHID/PCServer/tests/Program.cs`, not browser pmd-screenshots. Build with the per-user SDK if system dotnet has no SDK; run `dotnet run --project MyHID/PCServer/tests/PCServer.Tests.csproj --no-restore`. Target `-- --midi-only` or `-- --desktop-only`; add `--desktop-images` for `work/pcserver-midi-editor.png`. Await builds before using --no-build. Desktop checks exercise save/remove through routed buttons, rendered icons, growing/scrolling list and reaching Save in a small window. Use UpdateLayout after resizing; the outer MIDI scroll panel binds content height to ActualHeight, with minimum editor space for smaller windows.
+- Final verification: all native desktop/MIDI and in-memory HTTP/WebSocket/peer checks passed; the lightweight build script succeeded and out/PCServer.dll matches the Release output hash. Rendered editor image inspected. Physical MIDI hardware was not exercised.
+- Red checks reproduced unsupported toggle loading, fixed list height, and Stop MIDI leaving simulated holds active. Rendered inspection caught clipped controls in the first fixed-row layout; a whole-panel scrollbar plus independently scrolling list keeps the app selector and editor reachable. SDK restore can stall on this machine; existing restored assets work with --no-restore. Shared web assets were not changed, so publishing PCServer is sufficient; no web build-number bump is needed.
+
 ### 2026-12-08 - Full-screen MyApps PhoneButtons pairs in place
 
 - Replaced the scanner's previous navigation with a POST to the HTTPS PCServer `/pair/hosted` route. MyApps keeps its current screen and stores the returned controller credential with the server origin. REST uses the bearer header and Socket.IO sends the credential in the namespace connect packet. PCServer restricts this flow to `https://ownimage.github.io`, and claims the single phone slot only after authenticating the socket. Revocation still releases held input and invalidates both transports.
@@ -2585,17 +2627,9 @@ Techniques / gotchas:
 
 - Installed runtime names alone can hide a patch mismatch. The system `dotnet` had ASP.NET Core 8.0.34 alongside .NET and Windows Desktop 8.0.27. `Microsoft.AspNetCore.App.runtimeconfig.json` requires base .NET 8.0.34, and a `hostfxr_initialize_for_runtime_config` probe against PCServer's lightweight runtimeconfig returned framework missing for the system root. The per-user SDK root resolved all three frameworks at 8.0.32. Updating the x64 Windows Desktop Runtime also updates the base runtime.
 
-### 2026-12-08 - Default PCServer build publishes both versions
-
-- `MyHID/PCServer/build.ps1` now publishes the self-contained and framework-dependent versions sequentially by default. They share the same MSBuild intermediates, so keep the publish calls sequential. The root launcher marker still selects the self-contained folder. Use `-FrameworkDependent` for a lightweight-only build.
-
 ### 2026-12-08 - One-field PCServer pairing
 
 - The desktop Pairing tab takes one `MYHID1-` invitation. `PeerLink` encodes the address bytes, SHA-256 TLS certificate fingerprint and one-time secret inside the code. The persisted credentials and peer handshake stay compatible with existing paired PCs. The desktop smoke test catches extra fields and the in-memory peer test parses the generated code before checking the authenticated connection.
-
-### 2026-12-08 - PCServer framework-dependent build
-
-- `MyHID/PCServer/build.ps1 -FrameworkDependent` published a 15.4 MiB `out-lite` beside the 200 MiB self-contained `out`. The smaller build retains the web assets and expects x64 .NET 8 Windows Desktop and ASP.NET Core runtimes. Leave `build-output.txt` pointing at the self-contained build so the root launcher still works without system-wide runtime installs.
 
 ### 2026-12-08 - PCServer hardware MIDI capture
 
@@ -2607,7 +2641,7 @@ Techniques / gotchas:
 
 ### 2026-12-08 - PCServer build, Windows theme and MIDI learning
 
-- Build the self-contained Windows app with `powershell -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The script finds the per-user SDK when the system dotnet has no SDK and preserves an existing `PCServer/config.json`. A loaded `out/PCServer.dll` blocked in-place publish. The script now checks for the lock and successfully used `out-next`, with `build-output.txt` directing the launcher to the successful build.
+- Build only the lightweight Windows package using the PCSERVER BUILD rule above. The script finds the per-user SDK when system dotnet has no SDK, preserves config, and replaces `out` after publishing to staging. Old `out-next`, `out-lite`, self-contained and build-output.txt recipes are obsolete.
 - Repository launches share `MyHID/PCServer/config.json` regardless of whether the executable is under bin or out. A standalone copy stores it beside the executable. Preserve the split between `Configuration.Change` for mappings and `ChangePairing` for credentials in the user app data. PhoneButtons layout/button/assignment routes already call `Change`.
 - Use the PCServer test project to exercise the WPF tabs and theme resources, MIDI learn and keyboard press/down/up routing, and PhoneButtons file persistence. A test that required PhoneButtons to save to config.json failed against the old settings.json path before the change.
 

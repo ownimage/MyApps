@@ -13,6 +13,12 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
     private readonly Dictionary<OutputCode, int> _counts = new();
     private readonly object _sync = new();
     private bool _enabled = true;
+    private sealed class SequenceQueue
+    {
+        public readonly CancellationTokenSource Cancel = new();
+        public Task Tail = Task.CompletedTask;
+    }
+    private readonly Dictionary<string, SequenceQueue> _sequences = new();
     public bool Debug { get; set; }
 
     public void Enable(bool enabled)
@@ -21,7 +27,7 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
         {
             _enabled = enabled;
             if (!enabled)
-                foreach (var owner in _holds.Keys.ToArray()) Release(owner);
+                foreach (var owner in _holds.Keys.Concat(_sequences.Keys).Distinct().ToArray()) Release(owner);
         }
     }
 
@@ -30,6 +36,8 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
         lock (_sync)
         {
             if (!_enabled) return;
+            if (action == "toggle")
+                action = _holds.TryGetValue(owner, out var toggled) && toggled.ContainsKey(id) ? "up" : "down";
             if (action == "up")
             {
                 if (_holds.TryGetValue(owner, out var active) && active.Remove(id, out var previous))
@@ -49,7 +57,7 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
             foreach (var code in codes) Change(code, true);
             if (action == "tap")
                 for (int i = codes.Length - 1; i >= 0; i--) Change(codes[i], false);
-            if (Debug) log($"{owner}: {action} {binding}");
+            if (Debug) log($"{owner}: {action} {MidiMappings.FormatChord(binding)}");
         }
     }
 
@@ -57,10 +65,39 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
     {
         lock (_sync)
         {
+            if (_sequences.Remove(owner, out var sequence)) { sequence.Cancel.Cancel(); sequence.Cancel.Dispose(); }
             if (!_holds.Remove(owner, out var items)) return;
             foreach (var codes in items.Values)
                 for (int i = codes.Length - 1; i >= 0; i--) Change(codes[i], false);
         }
+    }
+
+    public void Sequence(string owner, IReadOnlyList<string> keys, int delayMs)
+    {
+        lock (_sync)
+        {
+            if (!_enabled || keys.Count == 0) return;
+            if (!_sequences.TryGetValue(owner, out var queue)) _sequences[owner] = queue = new();
+            queue.Tail = RunSequence(queue.Tail, owner, keys, Math.Clamp(delayMs, 0, 10000), queue.Cancel.Token);
+        }
+    }
+
+    private async Task RunSequence(Task previous, string owner, IReadOnlyList<string> keys, int delayMs, CancellationToken token)
+    {
+        try
+        {
+            await previous.ConfigureAwait(false);
+            for (int i = 0; i < keys.Count; i++)
+            {
+                lock (_sync)
+                {
+                    if (token.IsCancellationRequested || !_enabled) return;
+                    Act(owner, "sequence", keys[i], "tap");
+                }
+                if (i + 1 < keys.Count) await Task.Delay(delayMs, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     public void Motion(int x, int y, int wheel, int horizontal = 0)

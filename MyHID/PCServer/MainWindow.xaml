@@ -1,6 +1,7 @@
 <Window x:Class="MyHid.PCServer.MainWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:MyHid.PCServer"
  Title="MyHID PCServer" Width="890" Height="760" MinWidth="680" MinHeight="560"
  WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="15"
  Style="{StaticResource {x:Type Window}}"
@@ -99,29 +100,95 @@
         </ScrollViewer>
       </TabItem>
       <TabItem x:Name="MidiTab" Header="MIDI">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="18,12">
+        <ScrollViewer x:Name="MidiPanelScroll" Margin="18,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid Height="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+          <Grid.Style>
+            <Style TargetType="Grid">
+              <Setter Property="MinHeight" Value="480"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Visibility, ElementName=MappingEditor}" Value="Visible">
+                  <Setter Property="MinHeight" Value="650"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Visibility, ElementName=MidiSequencePanel}" Value="Visible">
+                  <Setter Property="MinHeight" Value="850"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Grid.Style>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="110"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Grid.Row="0">
             <Label Content="MIDI input" Target="{Binding ElementName=MidiDevice}" Padding="0"/>
             <ComboBox x:Name="MidiDevice"/>
             <Label Content="Send MIDI input to" Target="{Binding ElementName=MidiDestination}" Padding="0"/>
             <ComboBox x:Name="MidiDestination" SelectedIndex="0">
               <ComboBoxItem Content="This PC"/><ComboBoxItem Content="Paired PC"/>
             </ComboBox>
-            <WrapPanel>
-              <Button Content="Apply MIDI input settings" Click="ApplyMidiClick"/>
-              <Button Content="Stop MIDI capture" Click="StopMidiClick"/>
-              <Button Content="Simulate MIDI" Click="SimulateMidiClick"/>
-            </WrapPanel>
-            <TextBlock x:Name="MidiStatus" TextWrapping="Wrap"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <WrapPanel>
+                <Button Content="Apply MIDI input settings" Click="ApplyMidiClick"/>
+                <Button x:Name="StopMidiButton" Content="Stop MIDI capture" Click="StopMidiClick"/>
+                <Button Content="Simulate MIDI" Click="SimulateMidiClick"/>
+              </WrapPanel>
+              <TextBlock Grid.Column="1" x:Name="MidiStatus" VerticalAlignment="Center" Margin="0,0,0,8"
+                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </Grid>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Label Content="Application" Target="{Binding ElementName=MidiApplication}" Padding="0"/>
+              <Label Grid.Column="2" Content="ALL" Target="{Binding ElementName=ShowBackgroundMidiApplications}"
+                     Padding="0" HorizontalAlignment="Center"/>
+              <Button Grid.Row="1" Grid.Column="1" Content="Refresh apps" Click="RefreshMidiAppsClick"/>
+              <ComboBox Grid.Row="1" x:Name="MidiApplication" SelectedValuePath="Name" SelectionChanged="MidiApplicationChanged"
+                        IsTextSearchEnabled="False" TextSearch.TextPath="Label">
+                <local:ComboBoxExtras.PopupHeader>
+                  <StackPanel Margin="8,4">
+                    <Label Content="Find application (name or executable)" Target="{Binding ElementName=ApplicationSearchBox}" Padding="0"/>
+                    <DockPanel>
+                      <Button x:Name="ClearApplicationSearch" DockPanel.Dock="Right" Content="Clear" Click="ClearMidiAppSearchClick"/>
+                      <TextBox x:Name="ApplicationSearchBox" TextChanged="MidiAppSearchChanged" PreviewKeyDown="MidiAppSearchKeyDown"
+                               AutomationProperties.Name="Find application"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ApplicationSearchEmpty" Text="No matching applications" Visibility="Collapsed"/>
+                  </StackPanel>
+                </local:ComboBoxExtras.PopupHeader>
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                      <Image Source="{Binding Icon}" Width="22" Height="22" Margin="0,0,8,0"/>
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <CheckBox Grid.Row="1" Grid.Column="2" x:Name="ShowBackgroundMidiApplications"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,3,0,10"
+                        AutomationProperties.Name="Show background applications" ToolTip="Show background applications"
+                        IsChecked="False" Click="ShowBackgroundMidiAppsClick"/>
+            </Grid>
             <TextBlock Text="MIDI mappings" FontSize="19" FontWeight="SemiBold" Margin="0,15,0,6"/>
-            <ListBox x:Name="MidiList" DisplayMemberPath="Label" Height="110" SelectionChanged="MappingSelected"
+          </StackPanel>
+            <ListBox Grid.Row="1" x:Name="MidiList" DisplayMemberPath="Label" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="MappingSelected"
                      AutomationProperties.Name="MIDI mappings"/>
-            <WrapPanel Margin="0,8,0,0">
-              <Button Content="Add MIDI mapping" Click="AddMidiMappingClick"/>
-              <Button x:Name="RemoveMappingButton" Content="Remove mapping" Click="RemoveMidiMappingClick" IsEnabled="False"/>
-              <Button x:Name="CancelLearnButton" Content="Cancel learning" Click="CancelMidiLearnClick" Visibility="Collapsed"/>
-            </WrapPanel>
-            <TextBlock x:Name="LearnStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <StackPanel Grid.Row="2">
+            <Grid Margin="0,8,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <WrapPanel>
+                <Button Content="Add MIDI mapping" Click="AddMidiMappingClick"/>
+                <Button x:Name="RemoveMappingButton" Content="Remove mapping" Click="RemoveMidiMappingClick" IsEnabled="False"/>
+                <Button x:Name="CancelLearnButton" Content="Cancel learning" Click="CancelMidiLearnClick" Visibility="Collapsed"/>
+              </WrapPanel>
+              <TextBlock Grid.Column="1" x:Name="LearnStatus" VerticalAlignment="Center" Margin="0,0,0,8"
+                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                         AutomationProperties.LiveSetting="Polite"/>
+            </Grid>
             <StackPanel x:Name="MappingEditor" Visibility="Collapsed" Margin="0,8,0,0">
               <WrapPanel>
                 <StackPanel Width="190" Margin="0,0,12,0">
@@ -130,19 +197,29 @@
                 </StackPanel>
                 <StackPanel Width="190">
                   <Label Content="Key action" Target="{Binding ElementName=MidiActions}" Padding="0"/>
-                  <ComboBox x:Name="MidiActions" DisplayMemberPath="Label" SelectedValuePath="Action"/>
+                  <ComboBox x:Name="MidiActions" DisplayMemberPath="Label" SelectedValuePath="Action" SelectionChanged="MidiActionChanged"/>
                 </StackPanel>
               </WrapPanel>
               <WrapPanel>
                 <CheckBox x:Name="MidiCtrl" Content="Ctrl"/><CheckBox x:Name="MidiAlt" Content="Alt"/>
                 <CheckBox x:Name="MidiShift" Content="Shift"/><CheckBox x:Name="MidiWin" Content="Windows"/>
               </WrapPanel>
+              <StackPanel x:Name="MidiSequencePanel" Visibility="Collapsed">
+              <Label Content="Sequence (one key or chord per line, e.g. Ctrl+F13)" Target="{Binding ElementName=MidiSequence}" Padding="0"/>
+              <TextBox x:Name="MidiSequence" AcceptsReturn="True" Height="80" VerticalScrollBarVisibility="Auto"/>
               <WrapPanel>
-                <Button Content="Save mapping" Click="SaveMidiMappingClick"/>
+                <Button Content="Append selected key to sequence" Click="AppendMidiSequenceClick"/>
+                <Label Content="Delay between steps (ms)" Target="{Binding ElementName=MidiSequenceDelay}"/>
+                <TextBox x:Name="MidiSequenceDelay" Text="100" Width="75"/>
+              </WrapPanel>
+              </StackPanel>
+              <WrapPanel>
+                <Button x:Name="SaveMidiMappingButton" Content="Save mapping" Click="SaveMidiMappingClick"/>
                 <Button Content="Record keyboard key" Click="RecordMidiKeyClick"/>
               </WrapPanel>
             </StackPanel>
           </StackPanel>
+        </Grid>
         </ScrollViewer>
       </TabItem>
       <TabItem Header="PhoneButtons">

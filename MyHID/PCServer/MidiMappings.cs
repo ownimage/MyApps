@@ -4,8 +4,8 @@ using System.Windows.Input;
 
 namespace MyHid.PCServer;
 
-internal enum MidiAction { Press, Down, Up, Follow }
-internal sealed record MidiBinding(string Key, MidiAction Action);
+internal enum MidiAction { Press, Down, Up, Follow, Toggle, Sequence }
+internal sealed record MidiBinding(string Key, MidiAction Action, string[]? Keys = null, int DelayMs = 100);
 internal sealed record MidiKeyOption(string Label, string Key);
 
 internal static class MidiMappings
@@ -21,7 +21,9 @@ internal static class MidiMappings
                 string key = Configuration.Text(entry["key"]);
                 if (key.Length > 0 && Enum.TryParse<MidiAction>(Configuration.Text(entry["action"]), true, out var action) &&
                     Enum.IsDefined(action))
-                    result[selector] = new(key, action);
+                    result[selector] = new(key, action,
+                        entry["keys"] is JsonArray keys ? keys.Select(k => Configuration.Text(k)).Where(k => k.Length > 0).Take(128).ToArray() : null,
+                        (int)Math.Clamp(Configuration.Number(entry["delayMs"], 100), 0, 10000));
             }
         }
         else
@@ -38,8 +40,17 @@ internal static class MidiMappings
     public static JsonObject Write(Dictionary<string, MidiBinding> mappings) => new(mappings.Select(pair =>
         KeyValuePair.Create<string, JsonNode?>(pair.Key, new JsonObject
         {
-            ["key"] = pair.Value.Key, ["action"] = pair.Value.Action.ToString().ToLowerInvariant()
+            ["key"] = pair.Value.Key, ["action"] = pair.Value.Action.ToString().ToLowerInvariant(),
+            ["keys"] = pair.Value.Keys is { } keys ? new JsonArray(keys.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray()) : null,
+            ["delayMs"] = pair.Value.DelayMs
         })));
+
+    public static Dictionary<string, MidiBinding> ForApplication(JsonObject root, string app)
+    {
+        var result = Read(root["midiMappings"]);
+        foreach (var pair in Read(root["midiApplications"]?[app])) result[pair.Key] = pair.Value;
+        return result;
+    }
 
     public static (string Kind, int Channel, int Number, bool Release)? GetInput(InputFrame frame)
     {
@@ -71,6 +82,21 @@ internal static class MidiMappings
         if (!TryVirtualKey(key, out ushort value)) return key;
         var named = KeyInterop.KeyFromVirtualKey(value);
         return value is >= 0x30 and <= 0x39 ? ((char)value).ToString() : named == Key.None ? key : named.ToString();
+    }
+
+    public static string FormatChord(string chord)
+    {
+        var (key, modifiers) = Split(chord);
+        return Join(FormatKey(key), modifiers, display: true);
+    }
+
+    // Displayed letters name physical keys; uppercase D must not imply Shift+D.
+    public static string NormalizeChord(string chord)
+    {
+        var (key, modifiers) = Split(chord);
+        if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
+            key = $"vk:{(int)char.ToUpperInvariant(key[0]):X2}";
+        return Join(key, modifiers);
     }
 
     public static IReadOnlyList<MidiKeyOption> KeyOptions { get; } =
@@ -106,13 +132,13 @@ internal static class MidiMappings
         }
     }
 
-    public static string Join(string key, ModifierKeys modifiers)
+    public static string Join(string key, ModifierKeys modifiers, bool display = false)
     {
         var parts = new List<string>();
-        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add("ctrl");
-        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add("alt");
-        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add("shift");
-        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add("win");
+        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add(display ? "Ctrl" : "ctrl");
+        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add(display ? "Alt" : "alt");
+        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add(display ? "Shift" : "shift");
+        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add(display ? "Win" : "win");
         if (key.Length > 0) parts.Add(key);
         return string.Join("+", parts);
     }
