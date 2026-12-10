@@ -2556,6 +2556,11 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Readable MIDI chords throughout the editor
+
+- `MidiMappings.FormatChord` is the shared display formatter for mapping summaries, loaded/recorded sequence entries and replay activity logs. Keep canonical virtual-key ids internally; `NormalizeChord` converts readable sequence letters/digits before saving, so displaying and re-saving `alt+D` does not accidentally add Shift through VkKeyScanEx's uppercase-character handling. Explicit `shift+D` retains Shift.
+- Tests first reproduced raw vk codes in sequence text and activity logs, then passed for loaded/added chords, letter/digit/function-key display and save/reload key identity. Full PCServer native desktop/MIDI and in-memory integration checks passed; the updated rendered editor image was inspected. No browser assets changed. The lightweight out rebuild passed after normally closing its running PCServer instance. Sandbox Get-Process can omit desktop processes: if out is locked despite an empty process result, use an escalated read-only CIM query to identify the exact executable, then verify its path before CloseMainWindow; do not stop unrelated dotnet processes.
+
 ### 2026-12-10 - PCServer MIDI application profiles, toggles and sequences
 
 - Defaults remain in `midiMappings`; `midiApplications[application name]` contains per-control overrides. `MidiMappings.ForApplication` merges them, using the same `InputRouter.Describe` identity as PhoneButtons. Selecting an app edits it; replay follows the receiving PC's foreground app. Removing an override restores its default. `RunningApplications` extracts WPF icons and always destroys native icon handles.

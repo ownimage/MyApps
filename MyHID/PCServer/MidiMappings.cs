@@ -84,6 +84,21 @@ internal static class MidiMappings
         return value is >= 0x30 and <= 0x39 ? ((char)value).ToString() : named == Key.None ? key : named.ToString();
     }
 
+    public static string FormatChord(string chord)
+    {
+        var (key, modifiers) = Split(chord);
+        return Join(FormatKey(key), modifiers);
+    }
+
+    // Displayed letters name physical keys; uppercase D must not imply Shift+D.
+    public static string NormalizeChord(string chord)
+    {
+        var (key, modifiers) = Split(chord);
+        if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
+            key = $"vk:{(int)char.ToUpperInvariant(key[0]):X2}";
+        return Join(key, modifiers);
+    }
+
     public static IReadOnlyList<MidiKeyOption> KeyOptions { get; } =
         Enumerable.Range(13, 12).Concat(Enumerable.Range(1, 12))
         .Select(n => new MidiKeyOption($"F{n}", $"vk:{0x6F + n:X2}"))

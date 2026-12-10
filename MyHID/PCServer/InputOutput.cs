@@ -57,7 +57,7 @@ internal sealed class InputOutput(Action<string> log, Action<OutputCode, bool>? 
             foreach (var code in codes) Change(code, true);
             if (action == "tap")
                 for (int i = codes.Length - 1; i >= 0; i--) Change(codes[i], false);
-            if (Debug) log($"{owner}: {action} {binding}");
+            if (Debug) log($"{owner}: {action} {MidiMappings.FormatChord(binding)}");
         }
     }
 

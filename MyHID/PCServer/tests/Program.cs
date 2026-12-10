@@ -305,6 +305,11 @@ try
         string path = Path.Combine(Path.GetTempPath(), "PCServer-midi-" + Guid.NewGuid().ToString("N"));
         try
         {
+            var debugLines = new List<string>();
+            var debugOutput = new InputOutput(debugLines.Add, (_, _) => { }) { Debug = true };
+            debugOutput.Act("local-midi", "test", "alt+vk:44", "tap");
+            Require(debugLines.Single().Contains("alt+D") && !debugLines.Single().Contains("vk:"),
+                "input activity log displays readable MIDI chords");
             var config = new Configuration(path);
             var events = new ConcurrentQueue<(ushort Key, bool Down, long Time)>();
             var output = new InputOutput(_ => { }, (code, down) => events.Enqueue((code.Key, down, Environment.TickCount64)));
@@ -535,13 +540,28 @@ try
                     Require(!((Button)window.FindName("RemoveMappingButton")).IsEnabled,
                         "inherited mapping cannot remove global default");
                     ((ComboBox)window.FindName("MidiActions")).SelectedValue = MidiAction.Sequence;
-                    ((TextBox)window.FindName("MidiSequence")).Text = "ctrl+F13\nF14\nF15";
+                    ((TextBox)window.FindName("MidiSequence")).Text = "alt+vk:44\nctrl+vk:31\nshift+vk:7C";
                     ((TextBox)window.FindName("MidiSequenceDelay")).Text = "75";
                     var save = (Button)window.FindName("SaveMidiMappingButton");
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Require(config.Read(root => (int?)root["midiApplications"]?["Test app"]?["note 1 60"]?["delayMs"]) == 75 &&
                         config.Read(root => (string?)root["midiMappings"]?["note 1 60"]?["action"]) == "press",
                         "desktop editor saves app-specific sequence without changing global mapping");
+                    var sequence = (TextBox)window.FindName("MidiSequence");
+                    Require(sequence.Text.Replace("\r", "") == "alt+D\nctrl+1\nshift+F13",
+                        "saved sequence displays readable letters digits and function keys");
+                    var append = ((StackPanel)window.FindName("MidiSequencePanel")).Children.OfType<WrapPanel>()
+                        .SelectMany(panel => panel.Children.OfType<Button>()).Single();
+                    append.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(sequence.Text.Replace("\r", "").EndsWith("\nalt+D") && !sequence.Text.Contains("vk:"),
+                        "appending a recorded key uses the same readable chord as the mapping list");
+                    sequence.Text = "alt+D\nctrl+1\nshift+F13";
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    string savedChord = config.Read(root => MidiMappings.Read(root["midiApplications"]?["Test app"])["note 1 60"].Keys![0]);
+                    Require(InputOutput.BindingIdentity(savedChord) == InputOutput.BindingIdentity("alt+vk:44"),
+                        "saving readable alt+D preserves the original key without adding Shift");
+                    Require(list.Items[0].ToString()!.Contains("alt+D") && !list.Items[0].ToString()!.Contains("vk:"),
+                        "mapping summary uses the same readable sequence chord");
                     layout.Measure(new Size(850, 850));
                     layout.Arrange(new Rect(0, 0, 850, 850));
                     layout.UpdateLayout();

@@ -584,7 +584,7 @@ public partial class MainWindow : Window
         if (binding is null) MidiKeys.SelectedIndex = -1;
         SetMidiModifiers(modifiers);
         MidiActions.SelectedValue = binding?.Action ?? MidiAction.Press;
-        MidiSequence.Text = string.Join(Environment.NewLine, binding?.Keys ?? []);
+        MidiSequence.Text = string.Join(Environment.NewLine, (binding?.Keys ?? []).Select(MidiMappings.FormatChord));
         MidiSequenceDelay.Text = (binding?.DelayMs ?? 100).ToString();
         MappingEditor.Visibility = Visibility.Visible;
     }
@@ -629,7 +629,7 @@ public partial class MainWindow : Window
     {
         string chord = SelectedMidiChord();
         if (chord.Length == 0) throw new InvalidOperationException("Choose a key or chord first.");
-        MidiSequence.Text = MidiSequence.Text.TrimEnd() + (MidiSequence.Text.Trim().Length > 0 ? Environment.NewLine : "") + chord;
+        MidiSequence.Text = MidiSequence.Text.TrimEnd() + (MidiSequence.Text.Trim().Length > 0 ? Environment.NewLine : "") + MidiMappings.FormatChord(chord);
         MidiActions.SelectedValue = MidiAction.Sequence;
         LearnStatus.Text = "Key added to sequence. Select Save mapping when finished.";
     });
@@ -643,7 +643,8 @@ public partial class MainWindow : Window
         int delay = 100;
         if (action == MidiAction.Sequence)
         {
-            keys = MidiSequence.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            keys = MidiSequence.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(MidiMappings.NormalizeChord).ToArray();
             if (keys.Length is 0 or > 128 || keys.Any(k => InputOutput.BindingIdentity(k).Length == 0))
                 throw new InvalidOperationException("Enter 1-128 valid keys or chords, one per line.");
             if (!int.TryParse(MidiSequenceDelay.Text, out delay) || delay is < 0 or > 10000)
@@ -678,8 +679,7 @@ public partial class MainWindow : Window
         var effective = _mappingApplication.Length == 0 ? _mappings : _config.Read(root => MidiMappings.ForApplication(root, _mappingApplication));
         var rows = effective.OrderBy(mapping => mapping.Key).Select(mapping =>
         {
-            var (key, modifiers) = MidiMappings.Split(mapping.Value.Key);
-            string chord = MidiMappings.Join(MidiMappings.FormatKey(key), modifiers);
+            string chord = MidiMappings.FormatChord(mapping.Value.Key);
             string action = mapping.Value.Action switch
             {
                 MidiAction.Down => "Key down", MidiAction.Up => "Key up",
