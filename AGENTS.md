@@ -2556,6 +2556,12 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - Compact native MIDI control rows
+
+- MainWindow.xaml places MidiStatus beside the capture buttons and LearnStatus beside Add/Remove mapping. Both use an Auto button column plus a stretching single-line status column, ellipsis and full-text tooltips. RefreshStatus joins capture status and the last MIDI event with a separator instead of a newline; do not restore the forced extra row.
+- The Application grid has a shared label row: Application above the picker and ALL above the checkbox to the right of Refresh apps. Keep the checkbox's descriptive AutomationProperties.Name and ToolTip even though its visible content is empty; it still controls capture.midiShowBackground.
+- Rendered geometry tests reproduced the old Off and Mapping saved rows before each change, then passed for both inline statuses and the ALL alignment. Full PCServer desktop/MIDI/in-memory integration and the native-checkbox guard passed; the desktop editor image was inspected. Use the native --desktop-images path for these WPF changes, not pmd-screenshots. Trimming with tooltips preserves details while preventing long status messages from consuming vertical editor space.
+
 ### 2026-12-10 - Searchable MIDI application picker
 
 - `RunningApplications.List` records executable names and visible main-window presence, preferring a windowed process when descriptions collide. `Filter` searches a cached list by partial app/executable name, case-insensitively; background processes are excluded by default, while saved profiles and the current selection remain available. `capture.midiShowBackground` persists the nearby toggle. Do not enumerate processes or extract icons on each keystroke.

@@ -513,6 +513,23 @@ try
                 var layout = (Grid)window.Content;
                 layout.Measure(new Size(850, 650));
                 layout.Arrange(new Rect(0, 0, 850, 650));
+                status.Text = "Off";
+                layout.UpdateLayout();
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(layout)
+                    .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                var stop = (Button)window.FindName("StopMidiButton");
+                Require(Bounds(status).Top >= Bounds(stop).Top && Bounds(status).Bottom <= Bounds(stop).Bottom &&
+                    Bounds(status).Left >= Bounds(stop).Right,
+                    "MIDI Off status shares the capture buttons row");
+                var backgroundToggle = (CheckBox)window.FindName("ShowBackgroundMidiApplications");
+                var refresh = VisualChildren(layout).OfType<Button>().Single(button => (string?)button.Content == "Refresh apps");
+                var applicationLabel = VisualChildren(layout).OfType<Label>().Single(label => (string?)label.Content == "Application");
+                var allLabel = VisualChildren(layout).OfType<Label>().SingleOrDefault(label => (string?)label.Content == "ALL");
+                Require(allLabel is not null && Math.Abs(Bounds(allLabel).Top - Bounds(applicationLabel).Top) < 1 &&
+                    Bounds(backgroundToggle).Left >= Bounds(refresh).Right &&
+                    Bounds(backgroundToggle).Top >= Bounds(refresh).Top && Bounds(backgroundToggle).Bottom <= Bounds(refresh).Bottom &&
+                    string.IsNullOrEmpty(backgroundToggle.Content as string),
+                    "ALL checkbox sits beside Refresh apps under the application label row");
                 Require(status.Foreground is System.Windows.Media.SolidColorBrush foreground &&
                     foreground.Color == System.Windows.Media.Colors.White,
                     "MIDI status uses the dark panel foreground even with a light selected tab accent");
@@ -578,6 +595,12 @@ try
                     Require(config.Read(root => (int?)root["midiApplications"]?["Test app"]?["note 1 60"]?["delayMs"]) == 75 &&
                         config.Read(root => (string?)root["midiMappings"]?["note 1 60"]?["action"]) == "press",
                         "desktop editor saves app-specific sequence without changing global mapping");
+                    layout.UpdateLayout();
+                    var mappingStatus = (TextBlock)window.FindName("LearnStatus");
+                    var removeMapping = (Button)window.FindName("RemoveMappingButton");
+                    Require(mappingStatus.Text == "Mapping saved." && Bounds(mappingStatus).Top >= Bounds(removeMapping).Top &&
+                        Bounds(mappingStatus).Bottom <= Bounds(removeMapping).Bottom && Bounds(mappingStatus).Left >= Bounds(removeMapping).Right,
+                        "Mapping saved shares the Add and Remove mapping buttons row");
                     var sequence = (TextBox)window.FindName("MidiSequence");
                     Require(sequence.Text.Replace("\r", "") == "Alt+D\nCtrl+1\nShift+F13",
                         "saved sequence displays readable letters digits and function keys");

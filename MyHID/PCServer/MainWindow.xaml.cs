@@ -198,7 +198,7 @@ public partial class MainWindow : Window
         }
         Overview.Text = $"LAN {LanIp()}   ·   PC port {PeerLink.Port}   ·   Phone port {PhoneServer.Port}   ·   {_router.Current.Name}";
         MouseStatus.Text = $"Mouse reports: {_mouse?.Reports ?? 0:N0}\n{_mouse?.LastDevice}\n{_mouse?.LastReport}";
-        MidiStatus.Text = $"{_midi.Status}\n{_lastMidi}";
+        MidiStatus.Text = _lastMidi.Length == 0 ? _midi.Status : $"{_midi.Status}  |  {_lastMidi}";
         PairingStatus.Text = $"PC: {_peer.Status}";
         PhoneStatus.Text = $"Phone: {(_phone.Connected ? "Connected" : _phone.Paired ? "Paired" : "Unpaired")}";
         TunnelButton.Content = _tunnel.Running ? "Stop Cloudflare tunnel" : "Start Cloudflare tunnel";
