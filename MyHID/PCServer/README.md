@@ -29,10 +29,13 @@ Select a device or **All mice** in the **Mouse device** dropdown. To find a devi
 
 ### Learn a MIDI mapping
 
-1. Choose **Add MIDI mapping** on the **MIDI** tab of the PC that will replay the input.
+1. On the **MIDI** tab of the receiving PC, choose **All applications** for defaults, or select a running application (shown with its icon). App-specific mappings override the same MIDI control; other controls keep their defaults. Saved applications stay in the list when closed. Choose **Add MIDI mapping**.
 2. Play a MIDI note, move a controller, or press a program button. PCServer accepts the input from the selected local device or a connected PC that is forwarding MIDI.
 3. Press the keyboard key or chord to save it immediately. For keys such as F13–F24 or media keys, choose from the **Key** dropdown and select **Save mapping**.
-4. To refine a mapping, select it and change its key action or modifiers. **Press** taps the chord. **Key down** holds it until a matching **Key up** mapping from the same MIDI source, or until capture stops or the connection ends. **Follow MIDI note** holds the chord for the length of the note.
+4. To refine a mapping, select it and change its key action or modifiers. **Press** taps the chord. **Key down** holds it until a matching **Key up** mapping from the same MIDI source, or until capture stops or the connection ends. **Follow MIDI note** holds the chord for the length of the note. **Toggle** holds the chord on the first MIDI press and releases it on the next; note release does not change it.
+5. For multiple keystrokes from one MIDI control, choose **Sequence**. Enter one key/chord per line (for example `ctrl+F13`, then `F14`), or choose/record keys and use **Append selected key to sequence**. Set the delay between steps (default **100 ms**, range 0-10000 ms), then save. Each step is pressed and released before the next. Repeated triggers queue their sequences in order.
+
+The mapping list fills the available window height and scrolls independently. Selecting an application edits its mappings; replay always follows the foreground application on the receiving PC. Remove an app override to restore that control's default. Changing foreground application, stopping/resetting MIDI, disconnecting the source, or pausing replay releases held keys and cancels unfinished sequences.
 
 ## Two PCs
 

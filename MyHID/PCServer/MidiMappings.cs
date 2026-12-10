@@ -4,8 +4,8 @@ using System.Windows.Input;
 
 namespace MyHid.PCServer;
 
-internal enum MidiAction { Press, Down, Up, Follow }
-internal sealed record MidiBinding(string Key, MidiAction Action);
+internal enum MidiAction { Press, Down, Up, Follow, Toggle, Sequence }
+internal sealed record MidiBinding(string Key, MidiAction Action, string[]? Keys = null, int DelayMs = 100);
 internal sealed record MidiKeyOption(string Label, string Key);
 
 internal static class MidiMappings
@@ -21,7 +21,9 @@ internal static class MidiMappings
                 string key = Configuration.Text(entry["key"]);
                 if (key.Length > 0 && Enum.TryParse<MidiAction>(Configuration.Text(entry["action"]), true, out var action) &&
                     Enum.IsDefined(action))
-                    result[selector] = new(key, action);
+                    result[selector] = new(key, action,
+                        entry["keys"] is JsonArray keys ? keys.Select(k => Configuration.Text(k)).Where(k => k.Length > 0).Take(128).ToArray() : null,
+                        (int)Math.Clamp(Configuration.Number(entry["delayMs"], 100), 0, 10000));
             }
         }
         else
@@ -38,8 +40,17 @@ internal static class MidiMappings
     public static JsonObject Write(Dictionary<string, MidiBinding> mappings) => new(mappings.Select(pair =>
         KeyValuePair.Create<string, JsonNode?>(pair.Key, new JsonObject
         {
-            ["key"] = pair.Value.Key, ["action"] = pair.Value.Action.ToString().ToLowerInvariant()
+            ["key"] = pair.Value.Key, ["action"] = pair.Value.Action.ToString().ToLowerInvariant(),
+            ["keys"] = pair.Value.Keys is { } keys ? new JsonArray(keys.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray()) : null,
+            ["delayMs"] = pair.Value.DelayMs
         })));
+
+    public static Dictionary<string, MidiBinding> ForApplication(JsonObject root, string app)
+    {
+        var result = Read(root["midiMappings"]);
+        foreach (var pair in Read(root["midiApplications"]?[app])) result[pair.Key] = pair.Value;
+        return result;
+    }
 
     public static (string Kind, int Channel, int Number, bool Release)? GetInput(InputFrame frame)
     {

@@ -21,7 +21,10 @@ bool useTcp = args.Contains("--tcp");
 var memory = new MemoryTransport();
 try
 {
-    CheckDesktop();
+    if (args.Contains("--midi-only")) { await CheckMidiEnhancements(); return; }
+    CheckDesktop(args.Contains("--desktop-images"));
+    if (args.Contains("--desktop-only")) return;
+    await CheckMidiEnhancements();
     CheckMouseProbe();
     CheckMidiDeviceCallback();
     var config = new Configuration(folder);
@@ -297,6 +300,93 @@ try
         Console.WriteLine("PASS: " + message);
     }
 
+    static async Task CheckMidiEnhancements()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "PCServer-midi-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var config = new Configuration(path);
+            var events = new ConcurrentQueue<(ushort Key, bool Down, long Time)>();
+            var output = new InputOutput(_ => { }, (code, down) => events.Enqueue((code.Key, down, Environment.TickCount64)));
+            var router = new InputRouter(config, output);
+            var mappings = MidiMappings.Read(JsonNode.Parse("""
+                {"note 1 60":{"key":"F13","action":"toggle"},
+                 "note 1 61":{"key":"F14","action":"sequence","keys":["F14","ctrl+F15","F16"],"delayMs":45}}
+                """));
+            Require(mappings.ContainsKey("note 1 60"), "toggle action is loaded from configuration");
+            router.ApplyMidiMap(mappings);
+            router.Receive("local", new("midi", 0x90, 60, 100));
+            router.Receive("local", new("midi", 0x80, 60));
+            Require(events.Select(e => (e.Key, e.Down)).SequenceEqual(new[] { ((ushort)0x7C, true) }),
+                "first toggle press holds key through note release");
+            router.Receive("local", new("midi", 0x90, 60, 100));
+            Require(events.Last().Key == 0x7C && !events.Last().Down && events.Count == 2,
+                "second toggle press releases key");
+            router.Receive("local", new("midi", 0x80, 60));
+            router.Receive("local", new("midi", 0x90, 60, 100));
+            router.Receive("local", new("resetMidi"));
+            Require(!events.Last().Down, "MIDI reset releases toggled key");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 61, 100));
+            router.Receive("local", new("midi", 0x80, 61));
+            await Task.Delay(180);
+            Require(events.Select(e => (e.Key, e.Down)).SequenceEqual(new[] {
+                ((ushort)0x7D,true), ((ushort)0x7D,false), ((ushort)0x11,true), ((ushort)0x7E,true),
+                ((ushort)0x7E,false), ((ushort)0x11,false), ((ushort)0x7F,true), ((ushort)0x7F,false) }),
+                "sequence emits ordered key chords after note release");
+            var downs = events.Where(e => e.Down && e.Key != 0x11).ToArray();
+            Require(downs[1].Time - downs[0].Time >= 40 && downs[2].Time - downs[1].Time >= 40,
+                "configured delay separates sequence steps");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 61, 100));
+            router.Release("local");
+            await Task.Delay(120);
+            Require(events.Count == 2, "disconnect cancels remaining sequence steps");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 61, 100));
+            output.Enable(false);
+            output.Enable(true);
+            await Task.Delay(120);
+            Require(events.Count == 2, "pausing replay cancels pending sequence even after replay resumes");
+            config.Change(root =>
+            {
+                root["midiMappings"] = MidiMappings.Write(mappings);
+                root["midiApplications"] = JsonNode.Parse("""
+                    {"Editor":{"note 1 60":{"key":"F19","action":"toggle"}}}
+                    """);
+            });
+            router.RefreshApplication("Editor");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 60, 100));
+            Require(events.Single().Key == 0x82 && events.Single().Down,
+                "foreground application overrides the global MIDI control");
+            router.RefreshApplication("Other app");
+            Require(!events.Last().Down && events.Last().Key == 0x82,
+                "switching application releases held toggle");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 60, 100));
+            Require(events.Single().Key == 0x7C && events.Single().Down,
+                "unmapped application uses global defaults");
+            router.RefreshApplication("Editor");
+            events.Clear();
+            router.Receive("local", new("midi", 0x90, 61, 100));
+            router.RefreshApplication("Other app");
+            await Task.Delay(120);
+            Require(events.Count == 2 && events.First().Key == 0x7D,
+                "application inherits other controls and switching cancels its sequence");
+            var reopened = new Configuration(path);
+            Require(reopened.Read(root => MidiMappings.ForApplication(root, "Editor")["note 1 60"].Key) == "F19",
+                "application mapping survives configuration reload");
+            var defaultDelay = MidiMappings.Read(JsonNode.Parse("""{"note 1 62":{"key":"F13","action":"sequence","keys":["F13","F14"]}}"""));
+            Require((int?)MidiMappings.Write(defaultDelay)["note 1 62"]?["delayMs"] == 100,
+                "sequence delay defaults to 100ms");
+            var saved = MidiMappings.Write(mappings);
+            Require((int?)saved["note 1 61"]?["delayMs"] == 45 && saved["note 1 61"]?["keys"]?.AsArray().Count == 3,
+                "sequence steps and delay persist");
+        }
+        finally { if (Directory.Exists(path)) Directory.Delete(path, true); }
+    }
+
     static void CheckMidiDeviceCallback()
     {
         var learn = new MidiLearn();
@@ -348,7 +438,17 @@ try
             "exact dropdown selections distinguish devices and old substring filters still work");
     }
 
-    static void CheckDesktop()
+    static IEnumerable<DependencyObject> VisualChildren(DependencyObject parent)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var nested in VisualChildren(child)) yield return nested;
+        }
+    }
+
+    static void CheckDesktop(bool captureImages)
     {
         Exception? error = null;
         var thread = new Thread(() =>
@@ -389,6 +489,100 @@ try
                 Require(System.Windows.Documents.TextElement.GetForeground(header) is System.Windows.Media.SolidColorBrush headerForeground &&
                     headerForeground.Color == System.Windows.Media.Colors.Black,
                     "selected tab header uses the accent foreground");
+                var list = (ListBox)window.FindName("MidiList");
+                list.ItemsSource = Enumerable.Range(0, 80).Select(i => "Mapping " + i).ToArray();
+                layout.Measure(new Size(850, 950));
+                layout.Arrange(new Rect(0, 0, 850, 950));
+                layout.UpdateLayout();
+                double tall = list.ActualHeight;
+                layout.Measure(new Size(850, 650));
+                layout.Arrange(new Rect(0, 0, 850, 650));
+                layout.UpdateLayout();
+                Require(tall - list.ActualHeight > 200, "MIDI mapping list expands with window height");
+                list.ScrollIntoView(list.Items[79]);
+                list.UpdateLayout();
+                var scroller = VisualChildren(list).OfType<ScrollViewer>().First();
+                scroller.ScrollToBottom();
+                layout.UpdateLayout();
+                Require(scroller.VerticalOffset > 0 && scroller.ScrollableHeight > 0,
+                    "expanded MIDI mapping list scrolls to the final mapping");
+                Require(window.FindName("MidiApplication") is ComboBox applicationPicker && applicationPicker.ItemTemplate is not null,
+                    "MIDI application dropdown has an icon template");
+                string uiPath = Path.Combine(Path.GetTempPath(), "PCServer-midi-ui-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var config = new Configuration(uiPath);
+                    config.Change(root => root["midiMappings"] = JsonNode.Parse("""{"note 1 60":{"key":"F13","action":"press"}}"""));
+                    void SetField(string name, object value) => typeof(MainWindow).GetField(name,
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(window, value);
+                    SetField("_config", config);
+                    var held = new List<bool>();
+                    var replay = new InputOutput(_ => { }, (_, down) => held.Add(down));
+                    var router = new InputRouter(config, replay);
+                    SetField("_router", router);
+                    router.ApplyMidiMap(MidiMappings.Read(JsonNode.Parse("""{"note 1 60":{"key":"F13","action":"toggle"}}""")));
+                    router.Receive("local", new("midi", 0x90, 60, 100));
+                    SetField("_ready", true);
+                    var applications = (ComboBox)window.FindName("MidiApplication");
+                    var icon = RunningApplications.Icon(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
+                    Require(icon is not null, "running application executable icon is extracted");
+                    applications.ItemsSource = new[] { new MidiApplicationOption("", "All applications", null),
+                        new MidiApplicationOption("Test app", "Test app", icon) };
+                    applications.SelectedIndex = 1;
+                    Require(list.Items.Count == 1 && list.Items[0].ToString()!.Contains("(default)"),
+                        "application editor displays inherited default mappings");
+                    list.SelectedIndex = 0;
+                    Require(!((Button)window.FindName("RemoveMappingButton")).IsEnabled,
+                        "inherited mapping cannot remove global default");
+                    ((ComboBox)window.FindName("MidiActions")).SelectedValue = MidiAction.Sequence;
+                    ((TextBox)window.FindName("MidiSequence")).Text = "ctrl+F13\nF14\nF15";
+                    ((TextBox)window.FindName("MidiSequenceDelay")).Text = "75";
+                    var save = (Button)window.FindName("SaveMidiMappingButton");
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(config.Read(root => (int?)root["midiApplications"]?["Test app"]?["note 1 60"]?["delayMs"]) == 75 &&
+                        config.Read(root => (string?)root["midiMappings"]?["note 1 60"]?["action"]) == "press",
+                        "desktop editor saves app-specific sequence without changing global mapping");
+                    layout.Measure(new Size(850, 850));
+                    layout.Arrange(new Rect(0, 0, 850, 850));
+                    layout.UpdateLayout();
+                    Require(VisualChildren(applications).OfType<Image>().Any(image => image.Source == icon),
+                        "selected application renders its icon beside its name");
+                    var panelScroll = (ScrollViewer)window.FindName("MidiPanelScroll");
+                    layout.Measure(new Size(640, 450));
+                    layout.Arrange(new Rect(0, 0, 640, 450));
+                    layout.UpdateLayout();
+                    panelScroll.ScrollToBottom();
+                    layout.UpdateLayout();
+                    var savePosition = save.TransformToAncestor(panelScroll).Transform(new Point(0, 0));
+                    Require(panelScroll.VerticalOffset > 0 && savePosition.Y >= 0 &&
+                        savePosition.Y + save.ActualHeight <= panelScroll.ActualHeight + 1,
+                        "small MIDI window scrolls all the way to Save mapping");
+                    layout.Measure(new Size(850, 1000));
+                    layout.Arrange(new Rect(0, 0, 850, 1000));
+                    layout.UpdateLayout();
+                    panelScroll.ScrollToTop();
+                    layout.UpdateLayout();
+                    if (captureImages)
+                    {
+                        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(850, 1000, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        bitmap.Render(layout);
+                        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                        using var file = File.Create("work/pcserver-midi-editor.png");
+                        encoder.Save(file);
+                    }
+                    ((Button)window.FindName("RemoveMappingButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(config.Read(root => MidiMappings.Read(root["midiApplications"]?["Test app"]).Count) == 0 &&
+                        list.Items.Count == 1 && list.Items[0].ToString()!.Contains("(default)"),
+                        "removing application override restores its inherited default");
+                    held.Clear();
+                    router.ApplyMidiMap(MidiMappings.Read(JsonNode.Parse("""{"note 1 60":{"key":"F13","action":"toggle"}}""")));
+                    router.Receive("local", new("midi", 0x90, 60, 100));
+                    ((Button)window.FindName("StopMidiButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(held.Count >= 2 && !held.Last(), "Stop MIDI releases toggle even without an open MIDI device");
+                    SetField("_ready", false);
+                }
+                finally { Directory.Delete(uiPath, true); }
                 window.Close();
             }
             catch (Exception ex) { error = ex; }

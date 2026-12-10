@@ -2556,6 +2556,14 @@ Techniques / gotchas:
 
 ## Session log
 
+### 2026-12-10 - PCServer MIDI application profiles, toggles and sequences
+
+- Defaults remain in `midiMappings`; `midiApplications[application name]` contains per-control overrides. `MidiMappings.ForApplication` merges them, using the same `InputRouter.Describe` identity as PhoneButtons. Selecting an app edits it; replay follows the receiving PC's foreground app. Removing an override restores its default. `RunningApplications` extracts WPF icons and always destroys native icon handles.
+- `MidiAction.Toggle` uses a separate hold id so note-off does not release it. `Sequence` stores `keys` and `delayMs` (default 100, 0-10000 ms), and InputOutput queues complete sequences per MIDI source. Reset, disconnect, app/map changes and replay pause release holds and cancel pending steps. StopMidi explicitly resets even if no hardware handle was open (important for Simulate MIDI).
+- Native WPF verification lives in `MyHID/PCServer/tests/Program.cs`, not browser pmd-screenshots. Build with the per-user SDK if system dotnet has no SDK; run `dotnet run --project MyHID/PCServer/tests/PCServer.Tests.csproj --no-restore`. Target `-- --midi-only` or `-- --desktop-only`; add `--desktop-images` for `work/pcserver-midi-editor.png`. Await builds before using --no-build. Desktop checks exercise save/remove through routed buttons, rendered icons, growing/scrolling list and reaching Save in a small window. Use UpdateLayout after resizing; the outer MIDI scroll panel binds content height to ActualHeight, with minimum editor space for smaller windows.
+- Final verification: all native desktop/MIDI and in-memory HTTP/WebSocket/peer checks passed; the lightweight build script succeeded and out/PCServer.dll matches the Release output hash. Rendered editor image inspected. Physical MIDI hardware was not exercised.
+- Red checks reproduced unsupported toggle loading, fixed list height, and Stop MIDI leaving simulated holds active. Rendered inspection caught clipped controls in the first fixed-row layout; a whole-panel scrollbar plus independently scrolling list keeps the app selector and editor reachable. SDK restore can stall on this machine; existing restored assets work with --no-restore. Shared web assets were not changed, so publishing PCServer is sufficient; no web build-number bump is needed.
+
 ### 2026-12-08 - Full-screen MyApps PhoneButtons pairs in place
 
 - Replaced the scanner's previous navigation with a POST to the HTTPS PCServer `/pair/hosted` route. MyApps keeps its current screen and stores the returned controller credential with the server origin. REST uses the bearer header and Socket.IO sends the credential in the namespace connect packet. PCServer restricts this flow to `https://ownimage.github.io`, and claims the single phone slot only after authenticating the socket. Revocation still releases held input and invalidates both transports.
@@ -2585,17 +2593,9 @@ Techniques / gotchas:
 
 - Installed runtime names alone can hide a patch mismatch. The system `dotnet` had ASP.NET Core 8.0.34 alongside .NET and Windows Desktop 8.0.27. `Microsoft.AspNetCore.App.runtimeconfig.json` requires base .NET 8.0.34, and a `hostfxr_initialize_for_runtime_config` probe against PCServer's lightweight runtimeconfig returned framework missing for the system root. The per-user SDK root resolved all three frameworks at 8.0.32. Updating the x64 Windows Desktop Runtime also updates the base runtime.
 
-### 2026-12-08 - Default PCServer build publishes both versions
-
-- `MyHID/PCServer/build.ps1` now publishes the self-contained and framework-dependent versions sequentially by default. They share the same MSBuild intermediates, so keep the publish calls sequential. The root launcher marker still selects the self-contained folder. Use `-FrameworkDependent` for a lightweight-only build.
-
 ### 2026-12-08 - One-field PCServer pairing
 
 - The desktop Pairing tab takes one `MYHID1-` invitation. `PeerLink` encodes the address bytes, SHA-256 TLS certificate fingerprint and one-time secret inside the code. The persisted credentials and peer handshake stay compatible with existing paired PCs. The desktop smoke test catches extra fields and the in-memory peer test parses the generated code before checking the authenticated connection.
-
-### 2026-12-08 - PCServer framework-dependent build
-
-- `MyHID/PCServer/build.ps1 -FrameworkDependent` published a 15.4 MiB `out-lite` beside the 200 MiB self-contained `out`. The smaller build retains the web assets and expects x64 .NET 8 Windows Desktop and ASP.NET Core runtimes. Leave `build-output.txt` pointing at the self-contained build so the root launcher still works without system-wide runtime installs.
 
 ### 2026-12-08 - PCServer hardware MIDI capture
 
@@ -2607,7 +2607,7 @@ Techniques / gotchas:
 
 ### 2026-12-08 - PCServer build, Windows theme and MIDI learning
 
-- Build the self-contained Windows app with `powershell -ExecutionPolicy Bypass -File MyHID\PCServer\build.ps1`. The script finds the per-user SDK when the system dotnet has no SDK and preserves an existing `PCServer/config.json`. A loaded `out/PCServer.dll` blocked in-place publish. The script now checks for the lock and successfully used `out-next`, with `build-output.txt` directing the launcher to the successful build.
+- Build only the lightweight Windows package using the PCSERVER BUILD rule above. The script finds the per-user SDK when system dotnet has no SDK, preserves config, and replaces `out` after publishing to staging. Old `out-next`, `out-lite`, self-contained and build-output.txt recipes are obsolete.
 - Repository launches share `MyHID/PCServer/config.json` regardless of whether the executable is under bin or out. A standalone copy stores it beside the executable. Preserve the split between `Configuration.Change` for mappings and `ChangePairing` for credentials in the user app data. PhoneButtons layout/button/assignment routes already call `Change`.
 - Use the PCServer test project to exercise the WPF tabs and theme resources, MIDI learn and keyboard press/down/up routing, and PhoneButtons file persistence. A test that required PhoneButtons to save to config.json failed against the old settings.json path before the change.
 
