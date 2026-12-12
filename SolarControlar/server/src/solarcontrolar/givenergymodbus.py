@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from givenergy_modbus.client.client import Client
+from givenergy_modbus.model.inverter import Model
 from givenergy_modbus.pdu import ReadHoldingRegistersRequest, ReadInputRegistersRequest, WriteHoldingRegisterRequest
 from tenacity import retry, stop_after_attempt, wait_fixed
 
@@ -22,6 +23,27 @@ DEFAULT_PORT = 8899
 
 RETRY_ATTEMPTS = 3
 RETRY_WAIT_SECONDS = 10
+
+
+class _DischargeRateClient(Client):
+    """Narrow HR314 compatibility for GIV-HY5.0 Gen3 ARM 318.
+
+    givenergy-modbus 2.13.0 omits Gen3 hybrids from its AC-config write
+    manifest. HR314 is their inverter discharge percentage register. Keep
+    the normal gate for every other model/firmware/register, and require a
+    valid direct HR314 read before permitting this one extra register.
+    No package/global manifest or reported device identity is changed.
+    """
+
+    _hr314_read_confirmed = False
+
+    def _resolve_write_safe(self):
+        safe = super()._resolve_write_safe()
+        caps = self.plant.capabilities
+        if (caps is not None and caps.device_type == Model.HYBRID_GEN3
+                and caps.arm_firmware_version == 318 and self._hr314_read_confirmed):
+            return safe | {314}
+        return safe
 
 # Inverter status register IR(0) → name, matching givenergy_modbus Status(Int)Enum.
 _STATUS_NAMES = {
@@ -398,19 +420,29 @@ class GivenergyModbus():
         return await self._set_battery_register(register, 1 if enabled else 0)
 
     async def _set_battery_register(self, register: int, value: int):
-        """Return True only after a changed flag is confirmed by a fresh read.
+        """Return True only after a changed register is confirmed by a fresh read.
 
         A failed readback raises so the public setters' retry policy can retry
         the operation rather than reporting an unconfirmed write as a change.
         """
         lock = acquire_lock()
         try:
-            client = Client(host=self.inverter_ip, port=self.inverter_port)
+            client_type = _DischargeRateClient if register == 314 else Client
+            client = client_type(host=self.inverter_ip, port=self.inverter_port)
             try:
                 await client.connect()
                 before = await self._read_holding_register(client, register)
                 if before == value:
                     return False
+                if register == 314:
+                    # HR314 is model-gated by one_shot_command(). A fresh
+                    # connection and a direct register read do not populate
+                    # this client's plant capabilities; detect on this same
+                    # client before writing, retaining the library's gate.
+                    if type(before) is not int or not 1 <= before <= 100:
+                        raise ValueError(f'Invalid HR314 discharge percentage: {before!r}')
+                    await client.detect()
+                    client._hr314_read_confirmed = True
                 write_request = WriteHoldingRegisterRequest(register, value)
                 await client.one_shot_command([write_request])
                 actual = await self._read_holding_register(client, register)

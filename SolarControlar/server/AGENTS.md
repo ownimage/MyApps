@@ -159,3 +159,20 @@ __main__ section during tests. The latter contacts hardware even for reads.
   retries, restoration, meter preservation, a simulated full window and a
   two-process state transaction. It runs in solarcontrolar-server.spec.js with
   the other backend modules; all hardware is mocked and stores are temporary.
+
+### 2026-12-12 - HR314 detection and Python 2.13.0 compatibility
+- connect() and direct register reads do not populate Client.plant.capabilities.
+  Changed HR314 writes must detect() on the SAME client before one_shot_command.
+  Leave unchanged values and the universal HR59/HR96 flag path lightweight.
+- givenergy-modbus 2.13.0 also excludes detected HYBRID_GEN3 from its AC-config
+  write manifest. _DischargeRateClient locally adds ONLY HR314 for detected
+  HYBRID_GEN3 / ARM 318 after a valid 1-100 register read. Do not spoof the
+  model, edit site-packages, or expand other write permissions. Readback and
+  failure cleanup/retries remain required. Revisit this adapter when upgrading
+  the dependency; other firmware requires explicit support validation.
+- tests/test_battery_flags.py runs the real library one_shot_command validation
+  with mocked detection/execute. Plain AsyncMock(one_shot_command) missed both
+  gate failures. Red reproduced the exact undetected error, then the detected
+  Gen3 rejection; green covers restoration, restricted scope, invalid reads,
+  detection failure, unchanged values and existing flag behavior. No hardware
+  I/O is part of these tests.
