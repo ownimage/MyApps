@@ -53,6 +53,34 @@ class BatteryFlagTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((request.register, request.value), (59, 0))
         self.assert_cleaned_up()
 
+    async def test_confirmed_discharge_rate_uses_hr314(self):
+        self.modbus._read_holding_register.side_effect = [100, 40]
+        self.assertTrue(await self.modbus.set_discharge_rate(40))
+        request = self.client.one_shot_command.await_args.args[0][0]
+        self.assertEqual((request.register, request.value), (314, 40))
+        self.assert_cleaned_up()
+
+    async def test_unchanged_discharge_rate_does_not_write(self):
+        self.modbus._read_holding_register.return_value = 40
+        self.assertFalse(await self.modbus.set_discharge_rate(40))
+        self.client.one_shot_command.assert_not_awaited()
+        self.assert_cleaned_up()
+
+    async def test_rate_readback_mismatch_retries_without_caching_success(self):
+        self.modbus._read_holding_register.side_effect = [100, 100, 100, 40]
+        setter = GivenergyModbus._set_discharge_rate.retry_with(
+            stop=stop_after_attempt(2), wait=wait_none())
+        self.assertTrue(await setter(self.modbus, 40))
+        self.assertEqual(self.client.one_shot_command.await_count, 2)
+        self.assertEqual(self.client.close.await_count, 2)
+        self.assertEqual(self.release_lock.call_count, 2)
+
+    async def test_invalid_discharge_rates_do_not_connect(self):
+        for value in (0, 101, -1, 1.5, True, None):
+            with self.assertRaises(ValueError):
+                await self.modbus.set_discharge_rate(value)
+        self.client.connect.assert_not_awaited()
+
     async def test_readback_mismatch_raises(self):
         self.modbus._read_holding_register.side_effect = [0, 0]
         with self.assertRaisesRegex(RuntimeError, r'HR\(96\).*wanted=1 actual=0'):

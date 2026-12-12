@@ -395,12 +395,14 @@ class GivenergyModbus():
 
 
     async def _set_battery_flag(self, register: int, enabled: bool):
+        return await self._set_battery_register(register, 1 if enabled else 0)
+
+    async def _set_battery_register(self, register: int, value: int):
         """Return True only after a changed flag is confirmed by a fresh read.
 
         A failed readback raises so the public setters' retry policy can retry
         the operation rather than reporting an unconfirmed write as a change.
         """
-        value = 1 if enabled else 0
         lock = acquire_lock()
         try:
             client = Client(host=self.inverter_ip, port=self.inverter_port)
@@ -429,6 +431,20 @@ class GivenergyModbus():
     @retry(stop=stop_after_attempt(RETRY_ATTEMPTS), wait=wait_fixed(RETRY_WAIT_SECONDS))
     async def set_enable_discharge(self, enabled):
         return await self._set_battery_flag(59, enabled)
+
+    async def set_discharge_rate(self, percent):
+        """HR314 inverter discharge power percentage; zero is not supported.
+
+        Validate before entering the retry policy so invalid input never waits
+        or contacts the inverter.
+        """
+        if type(percent) is not int or not 1 <= percent <= 100:
+            raise ValueError('Discharge rate must be an integer from 1 to 100')
+        return await self._set_discharge_rate(percent)
+
+    @retry(stop=stop_after_attempt(RETRY_ATTEMPTS), wait=wait_fixed(RETRY_WAIT_SECONDS))
+    async def _set_discharge_rate(self, percent):
+        return await self._set_battery_register(314, percent)
 
 
 if __name__ == "__main__":

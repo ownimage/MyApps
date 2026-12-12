@@ -92,6 +92,10 @@ class MinutePoller:
         return date_str, time_str, solar_total, usage_total
 
     def _save_meter_data_latest(self, data: InverterSnapshot):
+        with self.__state.locked():
+            self._save_meter_data_locked(data)
+
+    def _save_meter_data_locked(self, data: InverterSnapshot):
         """Store cumulative kWh and summarise complete, observed half-hours.
 
         Interpolate counters at boundaries between adjacent polls (max 180s).
@@ -105,12 +109,17 @@ class MinutePoller:
                 raise ValueError("invalid energy counters")
         except (ValueError, TypeError):
             logger.warning("Invalid meter sample; dropping anchor")
-            self.__state.write({})
+            state = self.__state.read()
+            for key in ('version', 'last_sample', 'anchor', 'boundary', 'solar', 'usage'):
+                state.pop(key, None)
+            self.__state.write(state)
             return
 
         state = self.__state.read()
         sample = {"timestamp": now.isoformat(), "solar": solar, "usage": usage}
-        next_state = {"version": 3, "last_sample": sample}
+        next_state = {key: value for key, value in state.items()
+                      if key not in ('version', 'last_sample', 'anchor', 'boundary', 'solar', 'usage')}
+        next_state.update({"version": 3, "last_sample": sample})
         if state.get("version") == 3:
             try:
                 previous = state["last_sample"]

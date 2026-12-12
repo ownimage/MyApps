@@ -29,8 +29,9 @@ from src so sibling imports work. Dependencies are pinned in requirements.txt.
   so the public setter retry policy can retry. Client and device lock are
   cleaned up on failures. ../../tests/test_battery_flags.py uses mocked transport;
   never exercise these writes on live hardware as a test.
-- src/config_apply.py: every minute, applies config/settings to charge/discharge
-  flags. This writes to real hardware; never run it as a development test.
+- src/config_apply.py: every minute, applies overnight charge flags and evening
+  discharge power budgets (HR314). This writes to real hardware; never run it
+  as a development test.
 - src/flask_app.py serves the monorepo SolarControlar/index.html and allowlisted
   public assets, plus JSON /api/dashboard; supports /solar and forwarded prefixes.
   The obsolete Flask template/static chart copies and root flask_app.py are removed.
@@ -103,10 +104,11 @@ __main__ section during tests. The latter contacts hardware even for reads.
   in the older history (new samples now retain the grid/AC counters).
   The old solar series cannot be converted exactly to the true PV series. Negative historical
   home-power readings also prevent a trustworthy automatic power-based rebuild.
-- JsonStore replaces whole documents atomically after successful serialization;
-  it does not lock read/modify/write cycles, so simultaneous pollers can lose
-  updates. Operate one poller writer. The Modbus lock protects device access,
-  not the full poll-and-persist cycle.
+- JsonStore replaces whole documents atomically after successful serialization.
+  Callers must explicitly use JsonStore.locked() for shared read/modify/write
+  transactions; config_apply and minute_poller do this for their shared state.
+  Operate one poller writer for the other history files. The Modbus lock protects
+  device access only; acquire the state lock before the device lock.
 - Source changes require deployment/rebuild of the running container before
   scheduled jobs use them. A local test pass is not live inverter validation.
 
@@ -132,3 +134,28 @@ __main__ section during tests. The latter contacts hardware even for reads.
 ### 2026-11-23 - Single backend source tree
 - Removed the ten identical server-root Python files, including the empty __init__.py. Keep Python source only in SolarControlar/server/src. Cron, install.sh, Flask forecast launch, pyproject.toml, tests, and existing PyCharm launch entries already target src. Checked repository launch scripts and ignored IDE settings; corrected obsolete README/pipeline commands. Runtime data remains in server.
 - All five integrated Python backend modules passed after deletion (Playwright chromium, workers=2, retries=0); git diff --check passed. No JSON/data files changed and no hardware jobs ran.
+
+### 2026-12-12 - Evening discharge rate budgeting
+- ConfigApply budgets energy above last_30mins_discharge_target until 18:30,
+  also respecting the start_discharge_target -> 18:30 lower-bound trajectory.
+  At 18:30 it budgets remaining energy above battery_min_kWh until 19:00.
+  HR314 uses integer 1-100 percent; zero is unsupported. No protective HR59
+  disable is added. The first successful in-window run sets the rate BEFORE
+  enabling HR59, recording discharge_enabled_date once per local day.
+- minute_poller_state.json discharge_control holds last_confirmed_rate_percent,
+  last_confirmed_at and discharge_enabled_date. Both jobs lock the stable
+  sibling .lock file for the complete transaction and preserve other fields;
+  meter invalidation clears only meter fields. Never lock the device before
+  state. Failed device commands do not advance confirmation state.
+- Outside 16:00 <= time < 19:00, restore 100 before reading settings or charging.
+  Cached confirmations suppress repeats; external/manual changes are not detected
+  by this cache. A stopped server cannot restore the inverter.
+- Optional settings.json discharge_rate_base_watts=5000 and
+  max_discharge_watts=3600 default to the GIV-HY5.0 ratings. HR314 scaling still
+  needs on-device verification; do not substitute measured peak watts as the
+  percentage base without calibration. Existing inverter cutoff is untouched;
+  1 percent can still discharge slowly below application targets.
+- tests/test_config_apply.py covers budgeting, daily enable/restart, failure
+  retries, restoration, meter preservation, a simulated full window and a
+  two-process state transaction. It runs in solarcontrolar-server.spec.js with
+  the other backend modules; all hardware is mocked and stores are temporary.

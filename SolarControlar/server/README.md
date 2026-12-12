@@ -128,7 +128,26 @@ Meaning:
 
 morning_percentage between 02:00 and 05:00 charge the battery to a max of 20%.  This is the pre-fill so solar should get you to 100% by 16:00 the next day. During the winter this could be 100%.  
 
-evening_percentage between 16:00 and 19:00 discharge the battery to a min of 25%. This is the evening reserve so that you dont need to buy from the grid later that evening.  STILL WORK IN PROGRESS.
+Evening discharge (Europe/London, 16:00-19:00) is controlled by settings.json:
+`start_discharge_target` defines the starting reserve trajectory and
+`last_30mins_discharge_target` is the reserve held for 18:30. The controller
+spreads the energy above that reserve until 18:30, then spreads the remaining
+energy above `battery_min_kWh` until 19:00. It recalculates HR314 each minute
+and enables timed discharge once per day on the first successful in-window run.
+Outside the window it restores HR314 to 100%, including before overnight charging.
+
+Optional `discharge_rate_base_watts` (default 5000) defines the watts corresponding
+to HR314=100%; `max_discharge_watts` (default 3600) caps the evening budget.
+These defaults use GIV-HY5.0 ratings; verify the register-to-power relationship
+on the installed inverter before relying on the calculated wattage. HR314 is
+limited to 1-100%; at the minimum rate a small discharge can continue. The
+inverter's existing reserve/cutoff settings are not modified.
+
+Confirmed rate and daily enable state are kept under `discharge_control` in
+`minute_poller_state.json`. Both cron jobs preserve each other's fields using
+the same transaction lock. Failures are retried on the next run; unchanged
+confirmed rates are skipped. External changes are not detected by the cache,
+and restoration requires the scheduled controller to be running.
 
 
 ### config-generator.py
